@@ -1,0 +1,56 @@
+name: Build iOS IPA (Offline Mode)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install iOS workload
+        run: dotnet workload install ios
+
+      - name: Restore & Build MuIos (Unsigned)
+        run: |
+          dotnet publish ./MuIos/MuIos.csproj \
+            -f net10.0-ios \
+            -r ios-arm64 \
+            -c Release \
+            -p:BuildIpa=true \
+            -p:ArchiveOnBuild=false \
+            -p:CodesignKey="" \
+            -p:CodesignProvision="" \
+            -p:EnableCodeSigning=false \
+            -o ./publish_ios
+
+      - name: Package IPA (if not auto-generated)
+        run: |
+          IPA_FILE=$(find ./publish_ios ./MuIos/bin -name "*.ipa" | head -n 1)
+          if [ -z "$IPA_FILE" ]; then
+            APP_DIR=$(find ./publish_ios ./MuIos/bin -name "*.app" -type d | head -n 1)
+            if [ -n "$APP_DIR" ]; then
+              mkdir -p ./Payload
+              cp -r "$APP_DIR" ./Payload/
+              zip -r ./MuOffline.ipa ./Payload
+            else
+              echo "No .app or .ipa found!"
+              exit 1
+            fi
+          else
+            cp "$IPA_FILE" ./MuOffline.ipa
+          fi
+
+      - name: Upload MuOffline.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: MuOffline-iOS-IPA
+          path: ./MuOffline.ipa
