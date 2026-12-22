@@ -1,20 +1,34 @@
+
 name: Build iOS IPA (Offline Mode)
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-ios:
-    runs-on: macos-15-intel
+    runs-on: macos-15
+    timeout-minutes: 60
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Check Xcode
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Check .NET
+        run: dotnet --info
 
       - name: Install iOS workload
         run: dotnet workload install ios
@@ -32,25 +46,39 @@ jobs:
             -p:EnableCodeSigning=false \
             -o ./publish_ios
 
-      - name: Package IPA (if not auto-generated)
+      - name: Package IPA
+        shell: bash
         run: |
-          IPA_FILE=$(find ./publish_ios ./MuIos/bin -name "*.ipa" | head -n 1)
-          if [ -z "$IPA_FILE" ]; then
-            APP_DIR=$(find ./publish_ios ./MuIos/bin -name "*.app" -type d | head -n 1)
-            if [ -n "$APP_DIR" ]; then
-              mkdir -p ./Payload
-              cp -r "$APP_DIR" ./Payload/
-              zip -r ./MuOffline.ipa ./Payload
-            else
-              echo "No .app or .ipa found!"
+          set -euo pipefail
+
+          IPA_FILE=$(find ./publish_ios ./MuIos/bin \
+            -name "*.ipa" -type f -print -quit 2>/dev/null || true)
+
+          if [ -n "$IPA_FILE" ]; then
+            cp "$IPA_FILE" ./MuOffline.ipa
+          else
+            APP_DIR=$(find ./publish_ios ./MuIos/bin \
+              -name "*.app" -type d -print -quit 2>/dev/null || true)
+
+            if [ -z "$APP_DIR" ]; then
+              echo "ERROR: No .app or .ipa found!"
               exit 1
             fi
-          else
-            cp "$IPA_FILE" ./MuOffline.ipa
+
+            mkdir -p ./Payload
+            cp -R "$APP_DIR" ./Payload/
+            ditto -c -k --sequesterRsrc \
+              --keepParent ./Payload ./MuOffline.ipa
           fi
+
+          test -s ./MuOffline.ipa
+          unzip -t ./MuOffline.ipa
+          ls -lh ./MuOffline.ipa
 
       - name: Upload MuOffline.ipa
         uses: actions/upload-artifact@v4
         with:
           name: MuOffline-iOS-IPA
           path: ./MuOffline.ipa
+          if-no-files-found: error
+          retention-days: 7
