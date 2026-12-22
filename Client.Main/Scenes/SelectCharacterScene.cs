@@ -108,6 +108,12 @@ namespace Client.Main.Scenes
         public SelectCharacterScene(List<(string Name, CharacterClassNumber Class, ushort Level, byte[] Appearance)> characters, NetworkManager networkManager)
         {
             _characters = characters ?? new List<(string Name, CharacterClassNumber Class, ushort Level, byte[] Appearance)>();
+            if ((_characters == null || _characters.Count == 0) && MuGame.AppSettings?.OfflineMode == true)
+            {
+                var save = MuGame.OfflineSaveService?.LoadOrCreate() ?? Core.OfflineSaveService.CreateDefaultSave();
+                var c = save.Character;
+                _characters.Add((c.Name, Core.OfflineSaveService.ParseClass(c.Class), c.Level, Array.Empty<byte>()));
+            }
             _networkManager = networkManager ?? throw new ArgumentNullException(nameof(networkManager));
             _logger = MuGame.AppLoggerFactory.CreateLogger<SelectCharacterScene>();
 
@@ -585,6 +591,16 @@ namespace Client.Main.Scenes
 
         public void CharacterSelected(string characterName)
         {
+            if (MuGame.AppSettings?.OfflineMode == true)
+            {
+                MuGame.OfflineSaveService?.ApplyToCharacterState(MuGame.Network.GetCharacterState());
+                MuGame.Network.GetCharacterState().Name = characterName;
+                MuGame.Network.GetCharacterState().IsInGame = true;
+                var info = _characters.FirstOrDefault(c => c.Name == characterName);
+                if (info.Name == null) info = _characters.First();
+                MuGame.Instance.ChangeScene(new GameScene(info, _networkManager));
+                return;
+            }
             if (_loadingScreen != null && _loadingScreen.Visible)
             {
                 _logger.LogInformation("Character selection attempted while loading screen is visible. Ignoring.");

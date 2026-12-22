@@ -103,6 +103,11 @@ namespace Client.Main.Scenes
         public GameScene((string Name, CharacterClassNumber Class, ushort Level, byte[] Appearance) characterInfo)
         {
             _characterInfo = characterInfo;
+            if (MuGame.AppSettings?.OfflineMode == true)
+            {
+                MuGame.OfflineWorldService?.Start();
+                MuGame.OfflineSaveService?.ApplyToCharacterState(MuGame.Network.GetCharacterState());
+            }
             _logger?.LogDebug($"GameScene constructor called for Character: {_characterInfo.Name} ({_characterInfo.Class})");
 
             // Create the hero with the appearance data from the character list
@@ -704,6 +709,10 @@ namespace Client.Main.Scenes
 
         public override void Dispose()
         {
+            if (MuGame.AppSettings?.OfflineMode == true)
+            {
+                MuGame.OfflineSaveService?.SaveNow(MuGame.Network.GetCharacterState());
+            }
             if (_hero != null)
             {
                 if (_windowCloseController != null)

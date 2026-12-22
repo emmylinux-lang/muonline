@@ -64,6 +64,8 @@ namespace Client.Main
         public static IConfiguration AppConfiguration { get; private set; }
         public static ILoggerFactory AppLoggerFactory { get; private set; }
         public static MuOnlineSettings AppSettings { get; private set; }
+        public static Core.OfflineSaveService OfflineSaveService { get; private set; }
+        public static Core.OfflineWorldService OfflineWorldService { get; private set; }
         public static NetworkManager Network { get; private set; }
         public static string ConfigDirectory { get; private set; }
         public static string LocalSettingsPath => Path.Combine(ConfigDirectory ?? AppContext.BaseDirectory, LocalSettingsFileName);
@@ -323,6 +325,16 @@ namespace Client.Main
             Network = new NetworkManager(AppLoggerFactory, AppSettings, characterState, scopeManager);
             bootLogger.LogInformation("✅ Network Manager initialized.");
 
+            OfflineSaveService = new Core.OfflineSaveService(AppSettings.OfflineSaveFile, AppLoggerFactory);
+            OfflineSaveService.LoadOrCreate();
+            OfflineWorldService = new Core.OfflineWorldService(OfflineSaveService, AppLoggerFactory);
+            if (AppSettings.OfflineMode)
+            {
+                OfflineSaveService.ApplyToCharacterState(characterState);
+                OfflineWorldService.Start();
+                bootLogger.LogInformation("✅ OfflineMode enabled: OfflineSaveService and OfflineWorldService started.");
+            }
+
             // Initialize TaskScheduler
             _taskScheduler = new Controllers.TaskScheduler(AppLoggerFactory);
             bootLogger.LogInformation("✅ TaskScheduler initialized.");
@@ -396,6 +408,8 @@ namespace Client.Main
         {
             base.UnloadContent();
             GraphicsManager.Instance.Dispose();
+            OfflineWorldService?.Dispose();
+            OfflineSaveService?.Dispose();
             DisposeNetworkSafely();   // ← only place called in UnloadContent
             AppLoggerFactory?.Dispose(); // AppLoggerFactory can be null if Initialize failed early
         }
@@ -518,6 +532,8 @@ namespace Client.Main
         {
             if (disposing)
             {
+                OfflineWorldService?.Dispose();
+                OfflineSaveService?.Dispose();
                 DisposeNetworkSafely();   // ← won't be called a second time
                 AppLoggerFactory?.Dispose();
             }

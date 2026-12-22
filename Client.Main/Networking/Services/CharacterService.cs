@@ -722,6 +722,11 @@ namespace Client.Main.Networking.Services
         /// </summary>
         public async Task SelectCharacterAsync(string characterName)
         {
+            if (MuGame.AppSettings?.OfflineMode == true)
+            {
+                _logger.LogInformation("OfflineMode: SelectCharacterAsync for {Name}", characterName);
+                return;
+            }
             if (!_connectionManager.IsConnected)
             {
                 _logger.LogError("Not connected — cannot select character.");
@@ -970,6 +975,24 @@ namespace Client.Main.Networking.Services
         /// <param name="attribute">The attribute to be increased.</param>
         public async Task SendIncreaseCharacterStatPointRequestAsync(CharacterStatAttribute attribute)
         {
+            if (MuGame.AppSettings?.OfflineMode == true)
+            {
+                var state = MuGame.Network?.GetCharacterState();
+                if (state != null && state.LevelUpPoints > 0)
+                {
+                    state.LevelUpPoints--;
+                    switch (attribute)
+                    {
+                        case CharacterStatAttribute.Strength: state.Strength++; break;
+                        case CharacterStatAttribute.Agility: state.Agility++; break;
+                        case CharacterStatAttribute.Vitality: state.Vitality++; break;
+                        case CharacterStatAttribute.Energy: state.Energy++; break;
+                        case CharacterStatAttribute.Leadership: state.Leadership++; break;
+                    }
+                    MuGame.OfflineSaveService?.RequestAutoSave(state);
+                }
+                return;
+            }
             if (!_connectionManager.IsConnected)
             {
                 _logger.LogError("Not connected — cannot send stat increase request.");

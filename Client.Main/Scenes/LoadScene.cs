@@ -221,7 +221,23 @@ namespace Client.Main.Scenes
 
             try
             {
-                string localZip = Path.Combine(Constants.DataPath, "Data.zip");
+                if (MuGame.AppSettings?.OfflineMode == true)
+                {
+                    UpdateProgress(p =>
+                    {
+                        p.StatusText = "Offline mode active – loading character...";
+                        p.Progress = 1f;
+                    });
+                    await Task.Delay(400, ct);
+                    var save = MuGame.OfflineSaveService?.LoadOrCreate() ?? Core.OfflineSaveService.CreateDefaultSave();
+                    var c = save.Character;
+                    var list = new List<(string Name, CharacterClassNumber Class, ushort Level, byte[] Appearance)>
+                    {
+                        (c.Name, Core.OfflineSaveService.ParseClass(c.Class), c.Level, Array.Empty<byte>())
+                    };
+                    MuGame.Instance.ChangeScene(new SelectCharacterScene(list, MuGame.Network));
+                    return;
+                }
                 string extractPath = Constants.DataPath;
 
                 EnsureDirectoryExists(extractPath);

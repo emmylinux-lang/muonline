@@ -217,6 +217,19 @@ namespace Client.Main.Networking
 
         public async Task ConnectToConnectServerAsync()
         {
+            if (_settings.OfflineMode)
+            {
+                _logger.LogInformation("OfflineMode is true. Bypassing network connection and initializing offline state.");
+                UpdateState(ClientConnectionState.InGame);
+                var save = MuGame.OfflineSaveService?.LoadOrCreate() ?? Core.OfflineSaveService.CreateDefaultSave();
+                var c = save.Character;
+                var list = new List<(string Name, CharacterClassNumber Class, ushort Level, byte[] Appearance)>
+                {
+                    (c.Name, Core.OfflineSaveService.ParseClass(c.Class), c.Level, Array.Empty<byte>())
+                };
+                ProcessCharacterList(list);
+                return;
+            }
             if (_connectionManager.IsConnected)
             {
                 OnErrorOccurred("Already connected. Disconnect first.");
@@ -365,6 +378,14 @@ namespace Client.Main.Networking
 
         public async Task SendSelectCharacterRequestAsync(string characterName)
         {
+            if (_settings.OfflineMode)
+            {
+                _selectedCharacterNameForLogin = characterName;
+                _characterState.Name = characterName;
+                UpdateState(ClientConnectionState.InGame);
+                EnteredGame?.Invoke(this, EventArgs.Empty);
+                return;
+            }
             if (_currentState != ClientConnectionState.ConnectedToGameServer)
             {
                 OnErrorOccurred($"Cannot select character in state: {_currentState}");
