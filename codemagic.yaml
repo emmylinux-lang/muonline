@@ -50,6 +50,7 @@ workflows:
             -c Release \
             -v normal \
             -bl:build_ios.binlog \
+            -p:PublishAot=false \
             -p:BuildIpa=false \
             -p:ArchiveOnBuild=false \
             -p:CodesignKey="" \
