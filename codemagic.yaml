@@ -1,7 +1,7 @@
 workflows:
   build-muoffline-ios:
     name: Build iOS IPA (Offline Mode)
-    max_build_duration: 60
+    max_build_duration: 25
     instance_type: mac_mini_m2
 
     environment:
@@ -72,7 +72,8 @@ workflows:
           dotnet workload list || true
 
           echo "=== Running dotnet publish ==="
-          dotnet publish ./MuIos/MuIos.csproj \
+          set -o pipefail
+          timeout 1200 dotnet publish ./MuIos/MuIos.csproj \
             -f net10.0-ios \
             -r ios-arm64 \
             -c Release \
@@ -85,8 +86,8 @@ workflows:
             -p:CodesignProvision="" \
             -p:EnableCodeSigning=false \
             -p:UsePrebuiltContent=true \
-            -o ./publish_ios > build_ios_step5.log 2>&1
-          RC=$?
+            -o ./publish_ios 2>&1 | tee build_ios_step5.log
+          RC=${PIPESTATUS[0]}
           echo "=== dotnet publish exit code: $RC ==="
 
           if [ "$RC" -ne 0 ]; then

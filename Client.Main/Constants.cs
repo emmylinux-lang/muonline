@@ -236,7 +236,11 @@ namespace Client.Main
             SHADOW_BIAS = 0.005f;
             SHADOW_NORMAL_BIAS = 0.008f;
 
+#if IOS || __IOS__
+            DataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Personal), "Data");
+#else
             DataPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data");
+#endif
         }
 
 #if DEBUG
