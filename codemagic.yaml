@@ -1,0 +1,77 @@
+workflows:
+  build-muoffline-ios:
+    name: Build iOS IPA (Offline Mode)
+    max_build_duration: 60
+    # Đổi sang loại máy macOS khả dụng trong gói Codemagic của ông nếu báo không có quyền dùng mac_mini_m2
+    instance_type: mac_mini_m2
+
+    environment:
+      xcode: latest
+
+    scripts:
+      - name: Check Xcode
+        script: |
+          set -euo pipefail
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Setup .NET 10
+        script: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+          rm -f /tmp/dotnet-install.sh
+          export DOTNET_ROOT="$HOME/.dotnet"
+          export PATH="$DOTNET_ROOT:$PATH"
+          dotnet --info
+
+      - name: Install iOS workload
+        script: |
+          set -euo pipefail
+          export DOTNET_ROOT="$HOME/.dotnet"
+          export PATH="$DOTNET_ROOT:$PATH"
+          dotnet workload install ios
+
+      - name: Restore & Build MuIos (Unsigned)
+        script: |
+          set -euo pipefail
+          export DOTNET_ROOT="$HOME/.dotnet"
+          export PATH="$DOTNET_ROOT:$PATH"
+          dotnet publish ./MuIos/MuIos.csproj \
+            -f net10.0-ios \
+            -r ios-arm64 \
+            -c Release \
+            -p:BuildIpa=true \
+            -p:ArchiveOnBuild=false \
+            -p:CodesignKey="" \
+            -p:CodesignProvision="" \
+            -p:EnableCodeSigning=false \
+            -o ./publish_ios
+
+      - name: Package IPA
+        script: |
+          set -euo pipefail
+          rm -rf ./Payload ./MuOffline.ipa
+          IPA_FILE=$(find ./publish_ios ./MuIos/bin \
+            -name "*.ipa" -type f -print -quit 2>/dev/null || true)
+          if [ -n "$IPA_FILE" ]; then
+            cp "$IPA_FILE" ./MuOffline.ipa
+          else
+            APP_DIR=$(find ./publish_ios ./MuIos/bin \
+              -name "*.app" -type d -print -quit 2>/dev/null || true)
+            if [ -z "$APP_DIR" ]; then
+              echo "ERROR: No .app or .ipa found!"
+              exit 1
+            fi
+            mkdir -p ./Payload
+            cp -R "$APP_DIR" ./Payload/
+            ditto -c -k --sequesterRsrc \
+              --keepParent ./Payload ./MuOffline.ipa
+          fi
+          test -s ./MuOffline.ipa
+          unzip -t ./MuOffline.ipa
+          ls -lh ./MuOffline.ipa
+
+    artifacts:
+      - MuOffline.ipa
