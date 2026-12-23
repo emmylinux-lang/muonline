@@ -45,6 +45,12 @@ workflows:
 
           test -n "$(find MuIos/PrebuiltContent/iOS/Content -name '*.xnb' -print -quit 2>/dev/null)" || { echo "Run build-mgcb-ios.yml first!"; exit 1; }
 
+          echo "=== Diagnostics ==="
+          ls -d /Applications/Xcode*.app || true
+          xcodebuild -version || true
+          dotnet --info || true
+          dotnet workload list || true
+
           echo "=== Running dotnet publish ==="
           dotnet publish ./MuIos/MuIos.csproj \
             -f net10.0-ios \
