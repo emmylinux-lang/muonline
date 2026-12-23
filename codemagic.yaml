@@ -5,7 +5,7 @@ workflows:
     instance_type: mac_mini_m2
 
     environment:
-      xcode: latest
+      xcode: 27.2
 
     scripts:
       - name: Check Xcode
@@ -30,7 +30,7 @@ workflows:
           set -euo pipefail
           export DOTNET_ROOT="$HOME/.dotnet"
           export PATH="$DOTNET_ROOT:$PATH"
-          dotnet workload install ios
+          dotnet workload install ios --version 10.0.405.1
 
       - name: Restore & Build MuIos (Unsigned)
         script: |
