@@ -12,6 +12,7 @@
     <UseSourceGenerators>true</UseSourceGenerators>
     <PublishAot>false</PublishAot>
     <RunAOTCompilation>false</RunAOTCompilation>
+    <MtouchUseLlvm>false</MtouchUseLlvm>
     <TrimMode>copyused</TrimMode>
   </PropertyGroup>
 
