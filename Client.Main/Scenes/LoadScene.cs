@@ -5,6 +5,7 @@ using Client.Main.Data;
 using Client.Main.Helpers;
 using Client.Main.Models;
 using Client.Main.Worlds;
+using MUnique.OpenMU.Network.Packets;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using System;
@@ -239,6 +240,7 @@ namespace Client.Main.Scenes
                     return;
                 }
                 string extractPath = Constants.DataPath;
+                string localZip = Path.Combine(Constants.DataPath, "Data.zip");
 
                 EnsureDirectoryExists(extractPath);
 

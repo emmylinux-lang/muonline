@@ -85,7 +85,7 @@ namespace Client.Main.Scenes
 
             if (MuGame.AppSettings?.OfflineMode == true)
             {
-                _chatLog?.AddMessage(MuGame.Network?.GetCharacterState()?.Name ?? "Hero", e.Message, MessageType.Normal);
+                _chatLog?.AddMessage(MuGame.Network?.GetCharacterState()?.Name ?? "Hero", e.Message, MessageType.Chat);
                 return;
             }
             if (_mapController?.IsChangingWorld == true || MuGame.Network == null || !MuGame.Network.IsConnected)
