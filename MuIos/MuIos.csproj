@@ -23,9 +23,19 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <MonoGameContentReference Include="..\Client.Main\MGContent\Content.mgcb">
+    <MonoGameContentReference Include="..\Client.Main\MGContent\Content.mgcb" Condition="'$(UsePrebuiltContent)' != 'true'">
       <Link>Content\Content.mgcb</Link>
     </MonoGameContentReference>
+  </ItemGroup>
+
+  <Target Name="SkipMgcbWhenPrebuilt" BeforeTargets="RunContentBuilder" Condition="'$(UsePrebuiltContent)' == 'true'">
+    <ItemGroup>
+      <MonoGameContentReference Remove="@(MonoGameContentReference)" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup Condition="'$(UsePrebuiltContent)' == 'true'">
+    <BundleResource Include="PrebuiltContent/iOS/Content/**/*" Link="Content/%(RecursiveDir)%(Filename)%(Extension)" LogicalName="Content/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

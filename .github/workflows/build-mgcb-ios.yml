@@ -1,0 +1,43 @@
+name: Build MGCB iOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-mgcb:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dotnet tools
+        shell: bash
+        run: dotnet tool restore
+
+      - name: Build MGCB iOS
+        shell: bash
+        run: |
+          MSYS_NO_PATHCONV=1 dotnet mgcb /@:Client.Main/MGContent/Content.mgcb /platform:iOS /outputDir:MuIos/PrebuiltContent/iOS/Content /intermediateDir:obj/mgcb_ios /workingDir:Client.Main/MGContent
+
+      - name: Verify XNB files exist
+        shell: bash
+        run: |
+          test -n "$(find MuIos/PrebuiltContent/iOS/Content -name '*.xnb' -print -quit 2>/dev/null)" || { echo "No XNB files found!"; exit 1; }
+
+      - name: Commit and push prebuilt content
+        shell: bash
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f MuIos/PrebuiltContent/iOS/Content
+          git diff --cached --quiet || git commit -m "Update prebuilt iOS MGCB content"
+          git pull --rebase origin main
+          git push origin HEAD:main
