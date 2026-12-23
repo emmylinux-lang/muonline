@@ -9,9 +9,9 @@
     <UseSourceGenerators>true</UseSourceGenerators>
   </PropertyGroup>
 
-  <!-- Enable AOT only for platforms that support it (not iOS simulator) -->
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' != 'iossimulator-x64' AND '$(RuntimeIdentifier)' != 'iossimulator-arm64' AND '$(TargetFramework)' != 'net10.0-ios'">
-    <PublishAot>true</PublishAot>
+  <!-- Enable AOT only for platforms that support it (auto-disable for iOS / iOS simulator) -->
+  <PropertyGroup>
+    <PublishAot Condition="'$(TargetPlatformIdentifier)' != 'ios' And !$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('ios'))">true</PublishAot>
   </PropertyGroup>
 
   <ItemGroup>

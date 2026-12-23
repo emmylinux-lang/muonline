@@ -10,6 +10,7 @@
     <EnableCodeSigning>false</EnableCodeSigning>
     <ClientMainTargetFramework>net10.0-ios</ClientMainTargetFramework>
     <UseSourceGenerators>true</UseSourceGenerators>
+    <PublishAot>false</PublishAot>
   </PropertyGroup>
 
   <ItemGroup>
