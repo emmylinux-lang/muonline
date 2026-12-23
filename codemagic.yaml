@@ -19,7 +19,7 @@ workflows:
         script: |
           set -euo pipefail
           curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-          bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+          bash /tmp/dotnet-install.sh --version 10.0.405 --install-dir "$HOME/.dotnet"
           rm -f /tmp/dotnet-install.sh
           export DOTNET_ROOT="$HOME/.dotnet"
           export PATH="$DOTNET_ROOT:$PATH"
@@ -31,6 +31,26 @@ workflows:
           export DOTNET_ROOT="$HOME/.dotnet"
           export PATH="$DOTNET_ROOT:$PATH"
           dotnet workload install ios --version 10.0.405.1
+          
+          echo "=== Verifying iOS Workload Version ==="
+          WW_VER=$(dotnet workload --version)
+          echo "Workload version: $WW_VER"
+          if [[ "$WW_VER" != *"10.0.405.1"* ]]; then
+            echo "ERROR: Expected workload version containing 10.0.405.1, got: $WW_VER"
+            exit 1
+          fi
+          
+          WL_LIST=$(dotnet workload list)
+          echo "$WL_LIST"
+          if echo "$WL_LIST" | grep -q "27.3"; then
+            echo "ERROR: Detected Xcode 27.3 workload (27.3.*) which is incompatible with xcode: 27.2!"
+            exit 1
+          fi
+          if ! echo "$WL_LIST" | grep -q "27.2.10029"; then
+            echo "ERROR: Expected iOS workload version 27.2.10029 not found in workload list!"
+            exit 1
+          fi
+          echo "iOS workload verified successfully: matching Xcode 27.2."
 
       - name: Restore & Build MuIos (Unsigned)
         script: |
@@ -38,12 +58,12 @@ workflows:
           export DOTNET_ROOT="$HOME/.dotnet"
           export PATH="$DOTNET_ROOT:$PATH"
           export DOTNET_ROLL_FORWARD=Major
-          rm -f build_ios_step5.log build_ios.binlog
+          rm -rf ./publish_ios build_ios_step5.log build_ios.binlog
 
           echo "=== Installed .NET Runtimes ==="
           dotnet --list-runtimes || true
 
-          test -n "$(find MuIos/PrebuiltContent/iOS/Content -name '*.xnb' -print -quit 2>/dev/null)" || { echo "Run build-mgcb-ios.yml first!"; exit 1; }
+          test -n "$(find MuIos/PrebuiltContent/iOS/Content -name '*.xnb' -print -quit 2>/dev/null)" || { echo "Run build-mgcb-ios.yml first or ensure PrebuiltContent/iOS/Content exists!"; exit 1; }
 
           echo "=== Diagnostics ==="
           ls -d /Applications/Xcode*.app || true
@@ -71,7 +91,7 @@ workflows:
 
           if [ "$RC" -ne 0 ]; then
             echo "=== MATCHED ERRORS ==="
-            grep -iE "error|fail|exception|not found|unsupported|denied|missing|invalid" build_ios_step5.log | tr -d '\r' | tail -n 60 || true
+            grep -vE "csc /noconfig|BuildResponseFile =" build_ios_step5.log | grep -iE "(: error |error [A-Z]+[0-9]+|error :|Build FAILED|Unhandled exception|not found|unsupported|denied|missing|invalid)" | tr -d '\r' | tail -n 60 || true
             echo "=== LAST 80 LINES ==="
             tail -n 80 build_ios_step5.log | tr -d '\r'
             exit "$RC"
@@ -94,7 +114,8 @@ workflows:
               exit 1
             fi
             mkdir -p ./Payload
-            cp -R "$APP_DIR" ./Payload/
+            TARGET_APP="./Payload/$(basename "$APP_DIR")"
+            ditto "$APP_DIR" "$TARGET_APP"
             ditto -c -k --sequesterRsrc \
               --keepParent ./Payload ./MuOffline.ipa
           fi
@@ -106,3 +127,4 @@ workflows:
       - MuOffline.ipa
       - build_ios_step5.log
       - build_ios.binlog
+

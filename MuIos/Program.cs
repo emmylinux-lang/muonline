@@ -5,7 +5,7 @@ using UIKit;
 namespace MuIos
 {
     [Register("AppDelegate")]
-    class Program : UIApplicationDelegate
+    public class Program : UIApplicationDelegate
     {
         private static Client.Main.MuGame game;
 
@@ -27,5 +27,13 @@ namespace MuIos
         {
             RunGame();
         }
+
+        public override UISceneConfiguration GetConfiguration(UIApplication application, UISceneSession connectingSceneSession, UISceneConnectionOptions options)
+        {
+            var config = new UISceneConfiguration("Default Configuration", connectingSceneSession.Role);
+            config.DelegateClass = new ObjCRuntime.Class(typeof(SceneDelegate));
+            return config;
+        }
     }
 }
+
