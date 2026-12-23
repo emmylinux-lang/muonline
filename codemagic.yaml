@@ -2,7 +2,6 @@ workflows:
   build-muoffline-ios:
     name: Build iOS IPA (Offline Mode)
     max_build_duration: 60
-    # Đổi sang loại máy macOS khả dụng trong gói Codemagic của ông nếu báo không có quyền dùng mac_mini_m2
     instance_type: mac_mini_m2
 
     environment:
@@ -35,19 +34,39 @@ workflows:
 
       - name: Restore & Build MuIos (Unsigned)
         script: |
-          set -euo pipefail
+          set -uo pipefail
           export DOTNET_ROOT="$HOME/.dotnet"
           export PATH="$DOTNET_ROOT:$PATH"
+          export DOTNET_ROLL_FORWARD=Major
+          rm -f build_ios_step5.log build_ios.binlog
+
+          echo "=== Installed .NET Runtimes ==="
+          dotnet --list-runtimes || true
+
+          echo "=== Running dotnet publish ==="
           dotnet publish ./MuIos/MuIos.csproj \
             -f net10.0-ios \
             -r ios-arm64 \
             -c Release \
-            -p:BuildIpa=true \
+            -v normal \
+            -bl:build_ios.binlog \
+            -p:BuildIpa=false \
             -p:ArchiveOnBuild=false \
             -p:CodesignKey="" \
             -p:CodesignProvision="" \
             -p:EnableCodeSigning=false \
-            -o ./publish_ios
+            -o ./publish_ios > build_ios_step5.log 2>&1
+          RC=$?
+          echo "=== dotnet publish exit code: $RC ==="
+
+          if [ "$RC" -ne 0 ]; then
+            echo "=== MATCHED ERRORS ==="
+            grep -iE "error|fail|exception|not found|unsupported|denied|missing|invalid" build_ios_step5.log | tr -d '\r' | tail -n 60 || true
+            echo "=== LAST 80 LINES ==="
+            tail -n 80 build_ios_step5.log | tr -d '\r'
+            exit "$RC"
+          fi
+          tail -n 40 build_ios_step5.log | tr -d '\r'
 
       - name: Package IPA
         script: |
@@ -75,3 +94,5 @@ workflows:
 
     artifacts:
       - MuOffline.ipa
+      - build_ios_step5.log
+      - build_ios.binlog
