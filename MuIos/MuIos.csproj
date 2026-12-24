@@ -18,6 +18,8 @@
     <MtouchLink>SdkOnly</MtouchLink>
     <MtouchFloat32>true</MtouchFloat32>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Explicit: bundle Info.plist (it declares UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace) -->
+    <AppManifest>Info.plist</AppManifest>
   </PropertyGroup>
 
   <ItemGroup>

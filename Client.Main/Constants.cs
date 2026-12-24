@@ -237,7 +237,15 @@ namespace Client.Main
             SHADOW_NORMAL_BIAS = 0.008f;
 
 #if IOS || __IOS__
-            DataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Personal), "Data");
+            // On iOS the only user-visible, writable location (Files app -> "On My iPhone/MuIos")
+            // is the sandbox Documents directory. MyDocuments and Personal both map to it,
+            // but resolve explicitly and fall back to HOME/Documents just in case.
+            var documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (string.IsNullOrEmpty(documentsPath))
+                documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.Personal);
+            if (string.IsNullOrEmpty(documentsPath))
+                documentsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents");
+            DataPath = Path.Combine(documentsPath, "Data");
 #else
             DataPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data");
 #endif

@@ -11,8 +11,19 @@ namespace MuIos
 
         internal static void RunGame()
         {
-            game = new Client.Main.MuGame();
-            game.Run();
+            try
+            {
+                IosStartupDiagnostics.Log("MuGame creating...");
+                game = new Client.Main.MuGame();
+                IosStartupDiagnostics.Log("MuGame created, calling Run()...");
+                game.Run();
+                IosStartupDiagnostics.Log("MuGame.Run() returned.");
+            }
+            catch (Exception ex)
+            {
+                IosStartupDiagnostics.LogException("Program.RunGame", ex);
+                throw;
+            }
         }
 
         /// <summary>
@@ -20,11 +31,25 @@ namespace MuIos
         /// </summary>
         static void Main(string[] args)
         {
-            UIApplication.Main(args, null, typeof(Program));
+            // Must run before MonoGame / Client.Main is initialized: creates Documents/Data,
+            // writes Documents/startup.log (so the app is visible in the Files app) and hooks
+            // up the global exception handlers.
+            IosStartupDiagnostics.Initialize();
+
+            try
+            {
+                UIApplication.Main(args, null, typeof(Program));
+            }
+            catch (Exception ex)
+            {
+                IosStartupDiagnostics.LogException("Program.Main", ex);
+                throw;
+            }
         }
 
         public override void FinishedLaunching(UIApplication app)
         {
+            IosStartupDiagnostics.Log("FinishedLaunching entered.");
             RunGame();
         }
 

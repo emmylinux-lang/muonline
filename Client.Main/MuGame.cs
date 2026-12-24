@@ -278,10 +278,49 @@ namespace Client.Main
             }
         }
 
+        /// <summary>
+        /// Finds the directory that actually contains appsettings.json.
+        /// On iOS the current directory is not guaranteed to be the app bundle, so we probe the
+        /// bundled app directory and the sandbox Documents folder as well.
+        /// </summary>
+        private static string ResolveConfigDirectory()
+        {
+            var settingsFile = Constants.SETTINGS_PATH;
+            var candidates = new System.Collections.Generic.List<string>();
+
+            try
+            {
+                var fullPath = Path.GetFullPath(settingsFile);
+                var dir = Path.GetDirectoryName(fullPath);
+                if (!string.IsNullOrEmpty(dir))
+                    candidates.Add(dir);
+            }
+            catch (Exception)
+            {
+                // ignore: probing further candidates below
+            }
+
+            if (!string.IsNullOrEmpty(AppContext.BaseDirectory))
+                candidates.Add(AppContext.BaseDirectory);
+
+            var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (!string.IsNullOrEmpty(documents))
+                candidates.Add(documents);
+
+            foreach (var dir in candidates)
+            {
+                if (File.Exists(Path.Combine(dir, settingsFile)))
+                    return dir;
+            }
+
+            return !string.IsNullOrEmpty(AppContext.BaseDirectory)
+                ? AppContext.BaseDirectory
+                : Directory.GetCurrentDirectory();
+        }
+
         protected override void Initialize()
         {
-            var fullPath = Path.GetFullPath(Constants.SETTINGS_PATH);
-            ConfigDirectory = Path.GetDirectoryName(fullPath)!;
+            ConfigDirectory = ResolveConfigDirectory();
             AppConfiguration = new ConfigurationBuilder()
                 .SetBasePath(ConfigDirectory)
                 .AddJsonFile(Constants.SETTINGS_PATH, optional: false, reloadOnChange: true)
