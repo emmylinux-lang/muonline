@@ -72,19 +72,57 @@ namespace MuIos
 
         private static string ResolveGameDataPath()
         {
+            var docs = _documentsPath ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var documentsDataPath = Path.Combine(docs, DataFolderName);
+
             try
             {
                 var dataPath = Client.Main.Constants.DataPath;
-                if (!string.IsNullOrEmpty(dataPath))
+                if (!string.IsNullOrEmpty(dataPath) && !IsInsideAppBundle(dataPath))
                     return dataPath;
+
+                if (!string.IsNullOrEmpty(dataPath))
+                    WriteLogLines($"WARNING: Constants.DataPath points inside read-only app bundle ({dataPath}); redirecting to {documentsDataPath}");
+
+                Client.Main.Constants.DataPath = documentsDataPath;
             }
             catch (Exception ex)
             {
                 LogException("Constants.DataPath", ex);
             }
 
-            var docs = _documentsPath ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-            return Path.Combine(docs, DataFolderName);
+            return documentsDataPath;
+        }
+
+        private static bool IsInsideAppBundle(string path)
+        {
+            try
+            {
+                var fullPath = Path.GetFullPath(path);
+                var baseDir = AppContext.BaseDirectory;
+                if (!string.IsNullOrEmpty(baseDir))
+                {
+                    var fullBase = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar);
+                    if (string.Equals(fullPath, fullBase, StringComparison.Ordinal) ||
+                        fullPath.StartsWith(fullBase + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                        return true;
+                }
+
+                var bundlePath = SafeMainBundlePath();
+                if (!string.IsNullOrEmpty(bundlePath) && !bundlePath.StartsWith("error:", StringComparison.Ordinal))
+                {
+                    var fullBundle = Path.GetFullPath(bundlePath).TrimEnd(Path.DirectorySeparatorChar);
+                    if (string.Equals(fullPath, fullBundle, StringComparison.Ordinal) ||
+                        fullPath.StartsWith(fullBundle + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                        return true;
+                }
+            }
+            catch (Exception)
+            {
+                // ignore
+            }
+
+            return false;
         }
 
         private static string CountDataEntries(string dataPath)
