@@ -143,7 +143,7 @@ namespace MuIos
 
         private static string SafeMainBundlePath()
         {
-            try { return ObjCRuntime.NSBundle.MainBundle.BundlePath; }
+            try { return Foundation.NSBundle.MainBundle.BundlePath; }
             catch (Exception ex) { return $"error: {ex.GetType().Name}"; }
         }
 
