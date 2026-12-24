@@ -238,8 +238,10 @@ namespace Client.Main
 
             if (OperatingSystem.IsIOS())
             {
-                // On iOS the only user-visible, writable location (Files app -> "On My iPhone/MuIos")
-                // is the sandbox Documents directory. MyDocuments and Personal both map to it,
+                // On iOS the app bundle is read-only and the only user-visible, writable location
+                // (Files app -> "On My iPhone/MuIos") is the sandbox Documents directory.
+                // Use a runtime check because Client.Main is built without the IOS define symbol.
+                // MyDocuments and Personal both map to it,
                 // but resolve explicitly and fall back to HOME/Documents just in case.
                 var documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
                 if (string.IsNullOrEmpty(documentsPath))
