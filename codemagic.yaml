@@ -80,7 +80,13 @@ workflows:
             -v normal \
             -bl:build_ios.binlog \
             -p:PublishAot=false \
+            -p:RunAOTCompilation=false \
             -p:MtouchUseLlvm=false \
+            -p:UseInterpreter=true \
+            -p:MtouchLink=SdkOnly \
+            -p:MtouchFloat32=true \
+            -p:TrimMode=copyused \
+            -p:SatelliteResourceLanguages=en \
             -p:BuildIpa=false \
             -p:ArchiveOnBuild=false \
             -p:CodesignKey="" \
