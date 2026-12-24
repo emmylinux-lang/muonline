@@ -9,19 +9,56 @@ namespace Client.Main.Core.Utilities
     {
         public static string GetActualPath(string path)
         {
-            if (File.Exists(path))
+            if (string.IsNullOrEmpty(path))
                 return path;
+
+            if (File.Exists(path) || Directory.Exists(path))
+                return path;
+
+            string resolved = ResolvePathCaseInsensitive(path);
+            return resolved ?? path;
+        }
+
+        private static string ResolvePathCaseInsensitive(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+
+            if (File.Exists(path) || Directory.Exists(path))
+                return path;
+
             string directory = Path.GetDirectoryName(path);
-            string fileName = Path.GetFileName(path);
-            if (Directory.Exists(directory))
+            if (string.IsNullOrEmpty(directory))
+                return null;
+
+            string resolvedDirectory = ResolvePathCaseInsensitive(directory);
+            if (resolvedDirectory == null)
+                return null;
+
+            string targetName = Path.GetFileName(path);
+            if (string.IsNullOrEmpty(targetName))
+                return resolvedDirectory;
+
+            try
             {
-                foreach (var file in Directory.GetFiles(directory))
+                foreach (var file in Directory.GetFiles(resolvedDirectory))
                 {
-                    if (string.Equals(Path.GetFileName(file), fileName, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(Path.GetFileName(file), targetName, StringComparison.OrdinalIgnoreCase))
                         return file;
                 }
+
+                foreach (var dir in Directory.GetDirectories(resolvedDirectory))
+                {
+                    if (string.Equals(Path.GetFileName(dir), targetName, StringComparison.OrdinalIgnoreCase))
+                        return dir;
+                }
             }
-            return path;
+            catch
+            {
+                // Ignore inaccessible directories (e.g. sandbox root probes on mobile)
+            }
+
+            return null;
         }
         public static SpriteObject GetEffectByCode(EffectType e)
         {

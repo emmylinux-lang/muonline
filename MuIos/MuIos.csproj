@@ -53,6 +53,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <BundleResource Include="..\Client.Main\appsettings.json" Link="appsettings.json" LogicalName="appsettings.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Client.Main\Client.Main.csproj" />
   </ItemGroup>
 

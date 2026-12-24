@@ -437,17 +437,15 @@ namespace Client.Main.Controls.UI.Game.PauseMenu
 
                 MuGame.ScheduleOnMainThread(() =>
                 {
-#if !IOS
-                    MuGame.Instance.Exit();
-#endif
+                    if (!OperatingSystem.IsIOS())
+                        MuGame.Instance.Exit();
                 });
             }
             catch (Exception ex)
             {
                 _logger?.LogError(ex, "PauseMenu: Error while exiting the game. Forcing shutdown.");
-#if !IOS
-                MuGame.ScheduleOnMainThread(() => MuGame.Instance.Exit());
-#endif
+                if (!OperatingSystem.IsIOS())
+                    MuGame.ScheduleOnMainThread(() => MuGame.Instance.Exit());
             }
         }
 

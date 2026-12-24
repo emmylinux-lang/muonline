@@ -301,17 +301,15 @@ namespace Client.Main.Scenes
                             msg.Closed += (s, e) =>
                             {
                                 _logger.LogInformation("Closing game after connection lost message.");
-#if !IOS
-                                MuGame.ScheduleOnMainThread(() => MuGame.Instance.Exit());
-#endif
+                                if (!OperatingSystem.IsIOS())
+                                    MuGame.ScheduleOnMainThread(() => MuGame.Instance.Exit());
                             };
                         }
                         else
                         {
                             _logger.LogError("Failed to show MessageWindow for connection lost. Exiting game directly.");
-#if !IOS
-                            MuGame.ScheduleOnMainThread(() => MuGame.Instance.Exit());
-#endif
+                            if (!OperatingSystem.IsIOS())
+                                MuGame.ScheduleOnMainThread(() => MuGame.Instance.Exit());
                         }
                     }
                 }

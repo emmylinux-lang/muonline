@@ -112,6 +112,7 @@ namespace Client.Main.Controllers
 
             Sprite = new SpriteBatch(_graphicsDevice);
             Font = _contentManager.Load<SpriteFont>(Constants.FONT_NAME);
+            MuGame.DiagnosticLog?.Invoke($"GraphicsManager.Init complete: Font='{Constants.FONT_NAME}' loaded={(Font != null)}, AlphaRGB={(AlphaRGBEffect != null)}, FXAA={(FXAAEffect != null)}, DynamicLighting={(DynamicLightingEffect != null)}, MainRT={MainRenderTarget?.Width}x{MainRenderTarget?.Height}");
         }
 
         private void InitializeFXAAEffect()

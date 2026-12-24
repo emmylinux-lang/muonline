@@ -1,24 +1,31 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
 namespace MuIos
 {
     /// <summary>
-    /// Very early iOS startup diagnostics. Runs before MonoGame is created so that:
+    /// Early iOS startup diagnostics. Runs before MonoGame is created so that:
     ///  - the app's Documents folder is never empty (iOS hides empty apps from the Files app),
     ///  - a writable place for game data (Documents/Data) always exists,
-    ///  - startup crashes are captured in Documents/startup.log.
+    ///  - default appsettings.json is copied from the app bundle if missing,
+    ///  - Console/Trace/ILogger output and lifecycle/crash diagnostics are captured in Documents/startup.log.
     /// </summary>
     internal static class IosStartupDiagnostics
     {
         public const string DataFolderName = "Data";
         public const string LogFileName = "startup.log";
+        private const long MaxLogBytes = 512 * 1024; // ~512 KB cap
+        private const long TrimTargetBytes = 256 * 1024;
 
         private static readonly object SyncRoot = new object();
         private static string _documentsPath;
         private static string _logPath;
+        private static bool _initialized;
+        private static bool _streamsRedirected;
 
         public static string DocumentsPath => _documentsPath;
         public static string LogPath => _logPath;
@@ -28,6 +35,10 @@ namespace MuIos
         /// </summary>
         public static void Initialize()
         {
+            if (_initialized)
+                return;
+            _initialized = true;
+
             try
             {
                 _documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
@@ -39,7 +50,6 @@ namespace MuIos
                 Directory.CreateDirectory(_documentsPath);
                 _logPath = Path.Combine(_documentsPath, LogFileName);
 
-                // Register handlers before anything else can throw.
                 AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
                 TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
@@ -54,14 +64,17 @@ namespace MuIos
                     $"OS:           {Environment.OSVersion}",
                     $"Runtime:      {Environment.Version}");
 
-                // Make sure the data folder the game will read from exists.
+                RedirectSystemStreams();
+
                 var dataPath = ResolveGameDataPath();
                 Directory.CreateDirectory(dataPath);
                 WriteLogLines(
                     $"Data path:    {dataPath}",
                     $"Data exists:  {Directory.Exists(dataPath)}",
-                    $"Data entries: {CountDataEntries(dataPath)}");
+                    $"Data entries: {CountDataEntries(dataPath)}",
+                    $"Local sample: {SampleLocalEntries(dataPath, 10)}");
 
+                EnsureDefaultSettingsCopied();
                 LogSettingsStatus();
             }
             catch (Exception ex)
@@ -113,19 +126,111 @@ namespace MuIos
             }
         }
 
+        private static string SampleLocalEntries(string dataPath, int maxCount)
+        {
+            try
+            {
+                var localDir = Path.Combine(dataPath, "Local");
+                if (!Directory.Exists(localDir))
+                {
+                    var match = Directory.EnumerateDirectories(dataPath, "*", SearchOption.TopDirectoryOnly)
+                        .FirstOrDefault(d => string.Equals(Path.GetFileName(d), "Local", StringComparison.OrdinalIgnoreCase));
+                    if (match == null)
+                        return "missing";
+                    localDir = match;
+                }
+
+                var entries = Directory.EnumerateFileSystemEntries(localDir, "*", SearchOption.TopDirectoryOnly)
+                    .Take(maxCount)
+                    .Select(Path.GetFileName)
+                    .ToArray();
+
+                return entries.Length == 0 ? "(empty)" : string.Join(", ", entries);
+            }
+            catch (Exception ex)
+            {
+                LogException("SampleLocalEntries", ex);
+                return "error";
+            }
+        }
+
+        private static void RedirectSystemStreams()
+        {
+            if (_streamsRedirected)
+                return;
+            _streamsRedirected = true;
+
+            try
+            {
+                var origOut = Console.Out;
+                var origErr = Console.Error;
+                Console.SetOut(new TeeLogTextWriter(origOut, "STDOUT"));
+                Console.SetError(new TeeLogTextWriter(origErr, "STDERR"));
+                Trace.Listeners.Add(new DiagnosticsTraceListener());
+                Trace.AutoFlush = true;
+                Log("Redirected Console.Out, Console.Error, and Trace to startup.log.");
+            }
+            catch (Exception ex)
+            {
+                LogException("RedirectSystemStreams", ex);
+            }
+        }
+
+        private static void EnsureDefaultSettingsCopied()
+        {
+            try
+            {
+                var settingsFile = Client.Main.Constants.SETTINGS_PATH;
+                if (string.IsNullOrWhiteSpace(settingsFile) || Path.IsPathRooted(settingsFile))
+                    return;
+
+                var dstPath = Path.Combine(_documentsPath ?? string.Empty, settingsFile);
+                if (File.Exists(dstPath))
+                {
+                    Log($"appsettings.json already exists in Documents: {dstPath}");
+                    return;
+                }
+
+                var bundleSources = new[]
+                {
+                    Path.Combine(SafeMainBundlePath(), settingsFile),
+                    Path.Combine(AppContext.BaseDirectory ?? string.Empty, settingsFile)
+                };
+
+                foreach (var src in bundleSources)
+                {
+                    if (!string.IsNullOrEmpty(src) && File.Exists(src))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(dstPath)!);
+                        File.Copy(src, dstPath, overwrite: false);
+                        Log($"Copied default appsettings.json from '{src}' to '{dstPath}'.");
+                        return;
+                    }
+                }
+
+                Log("No bundled appsettings.json found to copy to Documents.");
+            }
+            catch (Exception ex)
+            {
+                LogException("EnsureDefaultSettingsCopied", ex);
+            }
+        }
+
         private static void LogSettingsStatus()
         {
             var baseDir = AppContext.BaseDirectory ?? string.Empty;
+            var bundleDir = SafeMainBundlePath();
             var candidates = new[]
             {
                 Path.Combine(baseDir, Client.Main.Constants.SETTINGS_PATH),
+                Path.Combine(bundleDir, Client.Main.Constants.SETTINGS_PATH),
                 Path.Combine(_documentsPath ?? string.Empty, Client.Main.Constants.SETTINGS_PATH),
                 SafeFullPath(Client.Main.Constants.SETTINGS_PATH)
             };
 
             var sb = new StringBuilder();
             sb.AppendLine("appsettings.json candidates:");
-            foreach (var candidate in candidates)
+            foreach (var candidate in candidates.Distinct(StringComparer.Ordinal))
             {
                 if (string.IsNullOrEmpty(candidate))
                     continue;
@@ -182,8 +287,36 @@ namespace MuIos
                 ex.ToString());
         }
 
+        private static void EnforceLogSizeCap(string path)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists || info.Length <= MaxLogBytes)
+                    return;
+
+                var allBytes = File.ReadAllBytes(path);
+                int startIndex = Math.Max(0, allBytes.Length - (int)TrimTargetBytes);
+                while (startIndex < allBytes.Length && allBytes[startIndex] != (byte)'\n')
+                    startIndex++;
+                if (startIndex < allBytes.Length)
+                    startIndex++;
+
+                using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+                var banner = Encoding.UTF8.GetBytes($"[{DateTime.Now:HH:mm:ss.fff}] [log truncated to keep <= 512KB]\n");
+                fs.Write(banner, 0, banner.Length);
+                if (startIndex < allBytes.Length)
+                    fs.Write(allBytes, startIndex, allBytes.Length - startIndex);
+                fs.Flush();
+            }
+            catch (Exception)
+            {
+                // Never fail logging due to truncation issues.
+            }
+        }
+
         /// <summary>
-        /// Appends lines to Documents/startup.log. Never throws.
+        /// Appends lines to Documents/startup.log with immediate flush and ~512 KB cap. Never throws.
         /// </summary>
         private static void WriteLogLines(params string[] lines)
         {
@@ -205,8 +338,13 @@ namespace MuIos
                         _logPath = path;
                     }
 
+                    EnforceLogSizeCap(path);
+
                     using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-                    using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
+                    {
+                        AutoFlush = true
+                    };
                     foreach (var line in lines)
                         writer.WriteLine(line);
                     writer.Flush();
@@ -215,6 +353,74 @@ namespace MuIos
                 {
                     // Diagnostics must never crash the app.
                 }
+            }
+        }
+
+        private sealed class TeeLogTextWriter : TextWriter
+        {
+            private readonly TextWriter _inner;
+            private readonly string _tag;
+            private readonly StringBuilder _lineBuffer = new StringBuilder();
+
+            public TeeLogTextWriter(TextWriter inner, string tag)
+            {
+                _inner = inner;
+                _tag = tag;
+            }
+
+            public override Encoding Encoding => Encoding.UTF8;
+
+            public override void Write(char value)
+            {
+                try { _inner?.Write(value); } catch { }
+                lock (_lineBuffer)
+                {
+                    if (value == '\r')
+                        return;
+                    if (value == '\n')
+                        FlushBufferNoLock();
+                    else
+                        _lineBuffer.Append(value);
+                }
+            }
+
+            public override void WriteLine(string value)
+            {
+                try { _inner?.WriteLine(value); } catch { }
+                Log($"[{_tag}] {value}");
+            }
+
+            public override void Flush()
+            {
+                try { _inner?.Flush(); } catch { }
+                lock (_lineBuffer)
+                {
+                    if (_lineBuffer.Length > 0)
+                        FlushBufferNoLock();
+                }
+            }
+
+            private void FlushBufferNoLock()
+            {
+                var line = _lineBuffer.ToString();
+                _lineBuffer.Clear();
+                if (!string.IsNullOrEmpty(line))
+                    Log($"[{_tag}] {line}");
+            }
+        }
+
+        private sealed class DiagnosticsTraceListener : TraceListener
+        {
+            public override void Write(string message)
+            {
+                if (!string.IsNullOrEmpty(message))
+                    Log($"[TRACE] {message}");
+            }
+
+            public override void WriteLine(string message)
+            {
+                if (!string.IsNullOrEmpty(message))
+                    Log($"[TRACE] {message}");
             }
         }
     }

@@ -61,6 +61,8 @@ namespace Client.Main
         // Static Properties
         public static MuGame Instance { get; private set; }
         public static Random Random { get; } = new Random();
+        public static Action<string> DiagnosticLog { get; set; }
+        public static Action<string, Exception> DiagnosticException { get; set; }
         public static IConfiguration AppConfiguration { get; private set; }
         public static ILoggerFactory AppLoggerFactory { get; private set; }
         public static MuOnlineSettings AppSettings { get; private set; }
@@ -82,6 +84,8 @@ namespace Client.Main
         private Matrix _cachedEffectOrtho;
         private Vector2 _cachedEffectResolution;
         private Vector2 _lastValidMouseInBackBuffer;
+        private int _diagnosticUpdateFrames;
+        private int _diagnosticDrawFrames;
 
         // Public Instance Properties
         public BaseScene ActiveScene { get; private set; }
@@ -115,6 +119,7 @@ namespace Client.Main
         public MuGame()
         {
             Instance = this;
+            DiagnosticLog?.Invoke($"MuGame() ctor enter. DataPath='{Constants.DataPath}', IsIOS={OperatingSystem.IsIOS()}, IsAndroid={OperatingSystem.IsAndroid()}");
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
@@ -160,6 +165,7 @@ namespace Client.Main
             // Register handler for game exit (X button, Alt+F4, etc.)
             // This ensures proper cleanup and process termination.
             this.Exiting += OnGameExiting;
+            DiagnosticLog?.Invoke("MuGame() ctor exit.");
         }
 
         /// <summary>
@@ -305,7 +311,12 @@ namespace Client.Main
 
             var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             if (!string.IsNullOrEmpty(documents))
-                candidates.Add(documents);
+            {
+                if (OperatingSystem.IsIOS())
+                    candidates.Insert(0, documents);
+                else
+                    candidates.Add(documents);
+            }
 
             foreach (var dir in candidates)
             {
@@ -313,48 +324,90 @@ namespace Client.Main
                     return dir;
             }
 
+            if (OperatingSystem.IsIOS() && !string.IsNullOrEmpty(documents))
+                return documents;
+
             return !string.IsNullOrEmpty(AppContext.BaseDirectory)
                 ? AppContext.BaseDirectory
                 : Directory.GetCurrentDirectory();
         }
 
+        private sealed class DiagnosticLoggerProvider : ILoggerProvider
+        {
+            public ILogger CreateLogger(string categoryName) => new DiagnosticLogger(categoryName);
+            public void Dispose() { }
+        }
+
+        private sealed class DiagnosticLogger : ILogger
+        {
+            private readonly string _category;
+            public DiagnosticLogger(string category) => _category = category;
+            public IDisposable BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => DiagnosticLog != null && logLevel >= LogLevel.Information;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter)
+            {
+                if (!IsEnabled(logLevel)) return;
+                var message = formatter != null ? formatter(state, exception) : state?.ToString();
+                if (exception != null)
+                    DiagnosticException?.Invoke($"[{logLevel}] {_category}: {message}", exception);
+                else if (!string.IsNullOrEmpty(message))
+                    DiagnosticLog?.Invoke($"[{logLevel}] {_category}: {message}");
+            }
+        }
+
         protected override void Initialize()
         {
-            ConfigDirectory = ResolveConfigDirectory();
-            AppConfiguration = new ConfigurationBuilder()
-                .SetBasePath(ConfigDirectory)
-                .AddJsonFile(Constants.SETTINGS_PATH, optional: false, reloadOnChange: true)
-                .AddJsonFile(LocalSettingsFileName, optional: true, reloadOnChange: true)
-                .Build();
-
-            // --- Logging Setup ---
-            AppLoggerFactory = LoggerFactory.Create(builder =>
+            DiagnosticLog?.Invoke($"MuGame.Initialize() enter. DataPath='{Constants.DataPath}'");
+            try
             {
-                builder.ClearProviders();
-                // Configure logging based on appsettings.json
-                builder.AddConfiguration(AppConfiguration.GetSection("Logging"));
-                // Add Console logger (can add others like Debug, File)
-                builder.AddSimpleConsole(options =>
+                ConfigDirectory = ResolveConfigDirectory();
+                var settingsPath = Path.Combine(ConfigDirectory, Constants.SETTINGS_PATH);
+                bool settingsExists = File.Exists(settingsPath);
+                bool isIos = OperatingSystem.IsIOS();
+
+                AppConfiguration = new ConfigurationBuilder()
+                    .SetBasePath(ConfigDirectory)
+                    .AddJsonFile(Constants.SETTINGS_PATH, optional: isIos, reloadOnChange: !isIos)
+                    .AddJsonFile(LocalSettingsFileName, optional: true, reloadOnChange: !isIos)
+                    .Build();
+
+                DiagnosticLog?.Invoke($"Config loaded: ConfigDirectory='{ConfigDirectory}', settingsFileExists={settingsExists}");
+
+                // --- Logging Setup ---
+                AppLoggerFactory = LoggerFactory.Create(builder =>
                 {
-                    AppConfiguration.GetSection("Logging:SimpleConsole").Bind(options);
-                    options.IncludeScopes = true; // Optional: Include scopes if you use them
+                    builder.ClearProviders();
+                    // Configure logging based on appsettings.json
+                    builder.AddConfiguration(AppConfiguration.GetSection("Logging"));
+                    // Add Console logger (can add others like Debug, File)
+                    builder.AddSimpleConsole(options =>
+                    {
+                        AppConfiguration.GetSection("Logging:SimpleConsole").Bind(options);
+                        options.IncludeScopes = true; // Optional: Include scopes if you use them
+                    });
+                    if (DiagnosticLog != null)
+                        builder.AddProvider(new DiagnosticLoggerProvider());
                 });
-            });
 
-            _logger = AppLoggerFactory.CreateLogger<MuGame>();
-            var bootLogger = AppLoggerFactory.CreateLogger("MuGame.Boot"); // Logger for startup
+                _logger = AppLoggerFactory.CreateLogger<MuGame>();
+                var bootLogger = AppLoggerFactory.CreateLogger("MuGame.Boot"); // Logger for startup
 
-            // --- Load Settings ---
-            AppSettings = AppConfiguration.GetSection("MuOnlineSettings").Get<MuOnlineSettings>();
-            if (AppSettings == null || !ValidateSettings(AppSettings, bootLogger)) // Add validation
-            {
-                bootLogger.LogCritical("❌ Invalid application settings found in appsettings.json. Shutting down.");
-#if !IOS
-                Exit(); // Stop the game if settings are invalid
-#endif
-                return;
-            }
-            bootLogger.LogInformation("✅ Configuration loaded.");
+                // --- Load Settings ---
+                AppSettings = AppConfiguration.GetSection("MuOnlineSettings").Get<MuOnlineSettings>();
+                if (AppSettings == null && isIos)
+                {
+                    AppSettings = new MuOnlineSettings();
+                    bootLogger.LogWarning("⚠️ appsettings.json missing on iOS; using default offline MuOnlineSettings.");
+                }
+
+                if (AppSettings == null || !ValidateSettings(AppSettings, bootLogger)) // Add validation
+                {
+                    bootLogger.LogCritical("❌ Invalid application settings found in appsettings.json. Shutting down.");
+                    if (!OperatingSystem.IsIOS())
+                        Exit(); // Stop the game if settings are invalid
+                    return;
+                }
+                bootLogger.LogInformation("✅ Configuration loaded. OfflineMode={OfflineMode}", AppSettings.OfflineMode);
 
             // --- Initialize Network Manager ---
             // Needs CharacterState and ScopeManager - create basic instances for now
@@ -440,7 +493,21 @@ namespace Client.Main
                 UiScaler.ActualSize.X,
                 UiScaler.ActualSize.Y);
 
-            base.Initialize();
+                base.Initialize();
+
+                var gd = GraphicsDevice;
+                DiagnosticLog?.Invoke(
+                    $"MuGame.Initialize() exit. GraphicsDevice={(gd != null ? "ok" : "NULL")}, " +
+                    $"Viewport={gd?.Viewport.Width}x{gd?.Viewport.Height}, " +
+                    $"PreferredBB={_graphics.PreferredBackBufferWidth}x{_graphics.PreferredBackBufferHeight}, " +
+                    $"Profile={gd?.GraphicsProfile}, " +
+                    $"Adapter='{gd?.Adapter?.Description ?? GraphicsAdapter.DefaultAdapter?.Description ?? "null"}'");
+            }
+            catch (Exception ex)
+            {
+                DiagnosticException?.Invoke("MuGame.Initialize", ex);
+                throw;
+            }
         }
 
         protected override void UnloadContent()
@@ -470,6 +537,11 @@ namespace Client.Main
             {
                 GameTime = gameTime;
                 FrameIndex++;
+                if (_diagnosticUpdateFrames < 3)
+                {
+                    _diagnosticUpdateFrames++;
+                    DiagnosticLog?.Invoke($"MuGame.Update frame #{_diagnosticUpdateFrames}: ActiveScene={ActiveScene?.GetType().Name ?? "null"}, IsActive={IsActive}");
+                }
                 UpdateInputInfo(gameTime);
                 CheckShaderToggles();
                 SunCycleManager.Update();
@@ -481,6 +553,7 @@ namespace Client.Main
                 }
                 catch (Exception sceneEx)
                 {
+                    DiagnosticException?.Invoke($"ActiveScene.Update ({ActiveScene?.GetType().Name ?? "null"})", sceneEx);
                     _logger?.LogCritical(sceneEx, "Unhandled exception in ActiveScene.Update ({SceneType})!", ActiveScene?.GetType().Name ?? "null");
                     // Consider stopping the game or returning to a safe scene
                     // Exit();
@@ -492,6 +565,7 @@ namespace Client.Main
                 }
                 catch (Exception baseEx)
                 {
+                    DiagnosticException?.Invoke("base.Update", baseEx);
                     _logger?.LogCritical(baseEx, "Unhandled exception in base.Update!");
                     // Consider stopping the game
                     // Exit();
@@ -499,6 +573,7 @@ namespace Client.Main
             }
             catch (Exception e) // Catch other unexpected errors in Update
             {
+                DiagnosticException?.Invoke("MuGame.Update", e);
                 _logger?.LogCritical(e, "Unhandled exception in MuGame.Update loop (outside scene/base update)!");
                 // Exit();
             }
@@ -506,47 +581,65 @@ namespace Client.Main
 
         protected override void LoadContent()
         {
-            GraphicsManager.Instance.Init(GraphicsDevice, Content);
-
-            // --- LOAD PLAYER IDLE POSE DATA ---
-            // Load bone transformations from Player.bmd for inventory item rendering
-            // Equipment items (armor, boots, etc.) use LinkParentAnimation and need player bone poses
-            _ = PlayerIdlePoseProvider.EnsureLoadedAsync().ContinueWith(t =>
+            DiagnosticLog?.Invoke($"MuGame.LoadContent() enter. GraphicsDevice={(GraphicsDevice != null ? "ok" : "NULL")}, Content.RootDirectory='{Content.RootDirectory}'");
+            try
             {
-                if (t.Exception != null)
-                    _logger?.LogWarning(t.Exception, "Failed to load player idle pose data for inventory rendering");
+                GraphicsManager.Instance.Init(GraphicsDevice, Content);
+
+                // --- LOAD PLAYER IDLE POSE DATA ---
+                // Load bone transformations from Player.bmd for inventory item rendering
+                // Equipment items (armor, boots, etc.) use LinkParentAnimation and need player bone poses
+                _ = PlayerIdlePoseProvider.EnsureLoadedAsync().ContinueWith(t =>
+                {
+                    if (t.Exception != null)
+                        _logger?.LogWarning(t.Exception, "Failed to load player idle pose data for inventory rendering");
+                    else
+                        _logger?.LogDebug("Player idle pose data loaded successfully for inventory");
+                });
+                // --- END PLAYER IDLE POSE DATA ---
+
+                // --- START NETWORK CONNECTION ---
+                // Start connecting to the Connect Server when the game loads
+                // We do this *after* GraphicsManager is init because some UI might depend on it
+                if (Network != null) // Ensure network was initialized
+                {
+                    // Start connection without blocking LoadContent
+                    _ = Network.ConnectToConnectServerAsync();
+                }
                 else
-                    _logger?.LogDebug("Player idle pose data loaded successfully for inventory");
-            });
-            // --- END PLAYER IDLE POSE DATA ---
+                {
+                    _logger?.LogCritical("Network Manager is null during LoadContent. Cannot connect.");
+                    // Potentially exit or handle error
+                }
+                // --- END NETWORK CONNECTION ---
 
-            // --- START NETWORK CONNECTION ---
-            // Start connecting to the Connect Server when the game loads
-            // We do this *after* GraphicsManager is init because some UI might depend on it
-            if (Network != null) // Ensure network was initialized
-            {
-                // Start connection without blocking LoadContent
-                _ = Network.ConnectToConnectServerAsync();
+                // Load the initial scene (e.g., LoadScene) AFTER network connection starts
+                ChangeSceneAsync(Constants.ENTRY_SCENE).ContinueWith(t =>
+                {
+                    if (t.Exception != null)
+                    {
+                        DiagnosticException?.Invoke("LoadContent.ChangeSceneAsync", t.Exception);
+                        _logger?.LogError(t.Exception, "Error changing initial scene");
+                    }
+                });
+                DiagnosticLog?.Invoke($"MuGame.LoadContent() exit. EntryScene={Constants.ENTRY_SCENE?.Name ?? "null"}");
             }
-            else
+            catch (Exception ex)
             {
-                _logger?.LogCritical("Network Manager is null during LoadContent. Cannot connect.");
-                // Potentially exit or handle error
+                DiagnosticException?.Invoke("MuGame.LoadContent", ex);
+                throw;
             }
-            // --- END NETWORK CONNECTION ---
-
-            // Load the initial scene (e.g., LoginScene) AFTER network connection starts
-            ChangeSceneAsync(Constants.ENTRY_SCENE).ContinueWith(t =>
-            {
-                if (t.Exception != null)
-                    _logger?.LogDebug($"Error changing scene: {t.Exception}");
-            });
         }
 
         protected override void Draw(GameTime gameTime)
         {
             try
             {
+                if (_diagnosticDrawFrames < 3)
+                {
+                    _diagnosticDrawFrames++;
+                    DiagnosticLog?.Invoke($"MuGame.Draw frame #{_diagnosticDrawFrames}: ActiveScene={ActiveScene?.GetType().Name ?? "null"}, Viewport={GraphicsDevice?.Viewport.Width}x{GraphicsDevice?.Viewport.Height}");
+                }
                 // Initialize frame-based optimizations
                 DynamicBufferPool.BeginFrame(FrameIndex);
                 BMDLoader.Instance.BeginFrame();
@@ -558,12 +651,13 @@ namespace Client.Main
             }
             catch (Exception e)
             {
-                _logger?.LogDebug(e, "Exception in MuGame");
+                DiagnosticException?.Invoke("MuGame.Draw", e);
+                _logger?.LogError(e, "Exception in MuGame.Draw");
             }
             finally
             {
                 // Ensure that no render target is active to avoid the Present error
-                GraphicsDevice.SetRenderTarget(null);
+                GraphicsDevice?.SetRenderTarget(null);
             }
         }
 
@@ -584,7 +678,10 @@ namespace Client.Main
         // Private helper method for changing scenes
         private async void ChangeSceneInternal(BaseScene newScene)
         {
-            _logger.LogInformation("--- ChangeSceneInternal: Starting scene change to {SceneType}...", newScene.GetType().Name);
+            var prevSceneName = ActiveScene?.GetType().Name ?? "null";
+            var nextSceneName = newScene?.GetType().Name ?? "null";
+            DiagnosticLog?.Invoke($"Scene change (ChangeSceneInternal): {prevSceneName} -> {nextSceneName}");
+            _logger.LogInformation("--- ChangeSceneInternal: Starting scene change to {SceneType}...", nextSceneName);
 
             // Optional: Show loading screen before disposing the old scene
             // ShowLoadingScreen();
@@ -620,15 +717,12 @@ namespace Client.Main
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "!!! ChangeSceneInternal: Exception during Initialize() for {SceneType}.", ActiveScene.GetType().Name);
-                // Handle error - maybe return to LoginScene?
-                // ActiveScene = new LoginScene(); // Emergency return
-                // await ActiveScene.Initialize();
+                DiagnosticException?.Invoke($"ChangeSceneInternal.Initialize ({nextSceneName})", ex);
+                _logger.LogError(ex, "!!! ChangeSceneInternal: Exception during Initialize() for {SceneType}.", ActiveScene?.GetType().Name ?? nextSceneName);
                 return; // End scene change after error
             }
 
-            // Optional: Hide loading screen after the new scene is loaded
-            // HideLoadingScreen();
+            DiagnosticLog?.Invoke($"Scene change complete: ActiveScene={ActiveScene?.GetType().Name ?? "null"}");
             _logger.LogInformation("<<< ChangeSceneInternal: Scene change to {SceneType} complete.", ActiveScene.GetType().Name);
         }
 
@@ -650,22 +744,35 @@ namespace Client.Main
 
         public void ApplyGraphicsOptions()
         {
-#if !(ANDROID || IOS)
-            _graphics.SynchronizeWithVerticalRetrace = !Constants.UNLIMITED_FPS && !Constants.DISABLE_VSYNC;
-            IsFixedTimeStep = !Constants.UNLIMITED_FPS;
-            TargetElapsedTime = Constants.UNLIMITED_FPS
-                ? TimeSpan.FromMilliseconds(1)
-                : TimeSpan.FromSeconds(1.0 / 60.0);
-#endif
+            if (!OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS())
+            {
+                _graphics.SynchronizeWithVerticalRetrace = !Constants.UNLIMITED_FPS && !Constants.DISABLE_VSYNC;
+                IsFixedTimeStep = !Constants.UNLIMITED_FPS;
+                TargetElapsedTime = Constants.UNLIMITED_FPS
+                    ? TimeSpan.FromMilliseconds(1)
+                    : TimeSpan.FromSeconds(1.0 / 60.0);
+            }
             _graphics.PreferMultiSampling = Constants.MSAA_ENABLED;
             _graphics.ApplyChanges();
         }
 
         private async Task ChangeSceneAsync(Type sceneType)
         {
-            ActiveScene?.Dispose();
-            ActiveScene = (BaseScene)Activator.CreateInstance(sceneType);
-            await ActiveScene.Initialize();
+            var prevSceneName = ActiveScene?.GetType().Name ?? "null";
+            var nextSceneName = sceneType?.Name ?? "null";
+            DiagnosticLog?.Invoke($"Scene change (ChangeSceneAsync): {prevSceneName} -> {nextSceneName}");
+            try
+            {
+                ActiveScene?.Dispose();
+                ActiveScene = (BaseScene)Activator.CreateInstance(sceneType);
+                await ActiveScene.Initialize();
+                DiagnosticLog?.Invoke($"Scene change complete (ChangeSceneAsync): ActiveScene={ActiveScene?.GetType().Name ?? "null"}");
+            }
+            catch (Exception ex)
+            {
+                DiagnosticException?.Invoke($"ChangeSceneAsync ({nextSceneName})", ex);
+                throw;
+            }
         }
 
         private void UpdateInputInfo(GameTime gameTime)
@@ -711,9 +818,8 @@ namespace Client.Main
             {
                 Mouse = PrevMouseState;
                 MouseInBackBuffer = _lastValidMouseInBackBuffer;
-#if !ANDROID
-                Keyboard = new KeyboardState(); // Clear keyboard on PC when inactive
-#endif
+                if (!OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS())
+                    Keyboard = new KeyboardState(); // Clear keyboard on PC when inactive
             }
             else
             {
@@ -1179,10 +1285,12 @@ namespace Client.Main
         /// </summary>
         private void OnGameExiting(object sender, EventArgs e)
         {
+            DiagnosticLog?.Invoke("MuGame.OnGameExiting fired.");
             // Dispose the game instance and all resources
             DisposeInstance();
-            // Force process exit to avoid lingering background process
-            Environment.Exit(0);
+            // Force process exit to avoid lingering background process on desktop
+            if (!OperatingSystem.IsIOS())
+                Environment.Exit(0);
         }
     }
 }

@@ -113,7 +113,9 @@ namespace Client.Main.Core
             string resolvedName = string.IsNullOrWhiteSpace(fileName) ? DefaultSaveFileName : fileName.Trim();
             if (Path.IsPathRooted(resolvedName)) return resolvedName;
 
-            string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string baseDir = OperatingSystem.IsIOS()
+                ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+                : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrWhiteSpace(baseDir)) baseDir = AppContext.BaseDirectory;
             return Path.Combine(baseDir, resolvedName);
         }
