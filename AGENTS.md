@@ -167,3 +167,13 @@ For non-trivial changes:
 - Prefer small, verifiable steps.
 
 If relevant Codex skills exist, use them.
+
+### Autonomous Fix, Verification & Push Rules
+- **Auto-fix low-risk issues:** Automatically apply minimal fixes for clear, low-risk issues strictly within the task scope. Do NOT pause to ask for plan/diff approval.
+- **Defer risky/out-of-scope edits:** Do not silently modify unrelated code, perform large package upgrades, or change broad platform guards (e.g., `#if !IOS`) unless directly required by the task; note them briefly in the final report instead.
+- **Build verification (Linux cloud):** Never attempt to build `MuIos` locally on Linux. Whenever code or `.csproj` files change, verify with:
+  `dotnet build ./Client.Data/Client.Data.csproj -c Release && dotnet build ./Client.Main/Client.Main.csproj -c Release`
+  (must achieve `0 Error(s)`). Skip C# builds for documentation-only (`.md`) changes.
+- **Auto-commit & push directly to `main`:** Once checks pass, immediately check `git status` and `git diff --stat`, preserve the root folder layout (`MuIos/`, `Client.Main/`, `Client.Data/`, `codemagic.yaml`), stage only the specific edited files (`git add <file>` — never blind `git add -A`), commit with a concise message, and run `git push origin main` without asking for confirmation.
+- **Exclusions:** Never commit `bin/`, `obj/`, `*.binlog`, `*.ipa`, temporary logs, or secrets.
+- **Concise final report:** Confirm clean `git status`, then reply briefly with: changed files, root cause/summary, build result (if run), new commit SHA, and any deferred risks.
