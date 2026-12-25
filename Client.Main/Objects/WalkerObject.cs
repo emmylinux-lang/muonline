@@ -181,6 +181,8 @@ namespace Client.Main.Objects
             _targetAngle = Angle;
         }
 
+        public float ActiveMoveSpeedMultiplier { get; protected set; } = 1f;
+
         /// <summary>
         /// Moves the walker continuously along a world-space XY direction with separate X/Y wall sliding.
         /// Cancels any active tap-to-move pathfinding to prevent rubber-banding.
@@ -201,6 +203,7 @@ namespace Client.Main.Objects
             }
 
             Vector2 dir = worldDirection / MathF.Sqrt(dirLenSq);
+            float clampedMagnitude = Math.Clamp(magnitude, 0f, 1f);
 
             // Cancel any pending/queued tap-to-move pathfinding so joystick never fights old clicks.
             _isPathPending = false;
@@ -211,6 +214,7 @@ namespace Client.Main.Objects
 
             _isJoystickControlled = true;
             _movementIntent = true;
+            ActiveMoveSpeedMultiplier = clampedMagnitude;
 
             if (this is PlayerObject player)
                 player.OnPlayerMoved();
@@ -222,7 +226,7 @@ namespace Client.Main.Objects
                 MoveTargetPosition = TargetPosition;
 
             float deltaTime = MathF.Min(MathF.Max((float)gameTime.ElapsedGameTime.TotalSeconds, 0f), 0.1f);
-            float step = MoveSpeed * Math.Clamp(magnitude, 0f, 1f) * deltaTime;
+            float step = MoveSpeed * clampedMagnitude * deltaTime;
 
             float curX = MoveTargetPosition.X;
             float curY = MoveTargetPosition.Y;
@@ -275,6 +279,8 @@ namespace Client.Main.Objects
         /// </summary>
         public void EndJoystickMovement()
         {
+            ActiveMoveSpeedMultiplier = 1f;
+
             if (!_isJoystickControlled)
                 return;
 
@@ -594,7 +600,7 @@ namespace Client.Main.Objects
             float desiredHeightOffset = heightScaleFactor * terrainHeightAtMoveTarget;
             float targetHeight = terrainHeightAtMoveTarget + desiredHeightOffset;
 
-            float interpolationFactor = MathHelper.Clamp(15f * deltaTime, 0f, 1f);
+            float interpolationFactor = MathHelper.Clamp(25f * deltaTime, 0f, 1f);
             float newZ = MathHelper.Lerp(Position.Z, targetHeight, interpolationFactor);
 
             Position = new Vector3(MoveTargetPosition.X, MoveTargetPosition.Y, newZ);

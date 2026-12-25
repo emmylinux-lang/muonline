@@ -1,7 +1,10 @@
 using System;
 using Client.Main.Controllers;
+using Client.Main.Models;
+using Client.Main.Objects.Player;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
 using Microsoft.Xna.Framework.Input.Touch;
 
 namespace Client.Main.Controls.UI.Mobile
@@ -27,8 +30,14 @@ namespace Client.Main.Controls.UI.Mobile
         private static GraphicsDevice _cachedGraphicsDevice;
 
         private int? _activeTouchId;
+        private bool _activeMouseFallback;
+        private bool _prevMouseLeftDown;
         private Vector2 _knobOffset;
         private bool _lastTouchStartedInside;
+
+        // Temporary debug overlay state
+        private int _debugTouchCount;
+        private Vector2 _debugPtrVirtual;
 
         /// <summary>
         /// Normalized movement direction in virtual UI space (+X right, -Y up).
@@ -37,9 +46,9 @@ namespace Client.Main.Controls.UI.Mobile
         public Vector2 Direction { get; private set; }
 
         /// <summary>
-        /// True while a finger is actively captured by this joystick.
+        /// True while a finger or fallback pointer is actively captured by this joystick.
         /// </summary>
-        public bool IsActive => _activeTouchId.HasValue;
+        public bool IsActive => _activeTouchId.HasValue || _activeMouseFallback;
 
         /// <summary>
         /// The active touch pointer ID owned by this joystick, if any.
@@ -47,9 +56,9 @@ namespace Client.Main.Controls.UI.Mobile
         public int? ActiveTouchId => _activeTouchId;
 
         /// <summary>
-        /// True if any touch this frame started inside the joystick hit area or is currently owned by it.
+        /// True if any touch/pointer this frame started inside the joystick hit area or is currently owned by it.
         /// </summary>
-        public bool IsConsumingInput => _activeTouchId.HasValue || _lastTouchStartedInside;
+        public bool IsConsumingInput => _activeTouchId.HasValue || _activeMouseFallback || _lastTouchStartedInside;
 
         public Vector2 CenterVirtual
         {
@@ -88,17 +97,29 @@ namespace Client.Main.Controls.UI.Mobile
         }
 
         /// <summary>
-        /// Converts a raw screen/backbuffer coordinate into virtual UI coordinates matching <see cref="UiScaler.SpriteTransform"/>.
+        /// Converts a raw touch/display coordinate into virtual UI coordinates matching <see cref="UiScaler.SpriteTransform"/>.
+        /// Normalizes TouchPanel.DisplayWidth/Height to BackBufferWidth/Height when Retina/content scaling differs.
         /// </summary>
         public static Vector2 ScreenToVirtual(Vector2 screenPoint)
         {
-            Matrix transform = UiScaler.SpriteTransform;
-            float det = transform.Determinant();
-            if (MathF.Abs(det) < 1e-6f)
-                return screenPoint;
+            Vector2 backBufferPoint = screenPoint;
+            var device = GraphicsManager.Instance?.GraphicsDevice;
+            if (device != null && !device.IsDisposed)
+            {
+                int bbW = device.PresentationParameters.BackBufferWidth;
+                int bbH = device.PresentationParameters.BackBufferHeight;
+                int dispW = TouchPanel.DisplayWidth;
+                int dispH = TouchPanel.DisplayHeight;
 
-            Matrix inverse = Matrix.Invert(transform);
-            return Vector2.Transform(screenPoint, inverse);
+                if (dispW > 0 && dispH > 0 && bbW > 0 && bbH > 0 && (dispW != bbW || dispH != bbH))
+                {
+                    backBufferPoint = new Vector2(
+                        screenPoint.X * ((float)bbW / dispW),
+                        screenPoint.Y * ((float)bbH / dispH));
+                }
+            }
+
+            return UiScaler.ToVirtual(backBufferPoint);
         }
 
         /// <summary>
@@ -117,53 +138,101 @@ namespace Client.Main.Controls.UI.Mobile
             UpdateBounds();
 
             TouchCollection touches = TouchPanel.GetState();
+            _debugTouchCount = touches.Count;
             Vector2 center = CenterVirtual;
 
-            if (_activeTouchId.HasValue)
+            MouseState mouse = Mouse.GetState();
+            bool mouseLeftDown = mouse.LeftButton == ButtonState.Pressed;
+            Vector2 mouseVirtual = ScreenToVirtual(new Vector2(mouse.X, mouse.Y));
+            if (mouse.X == 0 && mouse.Y == 0 && MuGame.Instance != null)
             {
-                bool foundActive = false;
-                for (int i = 0; i < touches.Count; i++)
-                {
-                    TouchLocation touch = touches[i];
-                    if (touch.Id != _activeTouchId.Value)
-                        continue;
+                Point uiPos = MuGame.Instance.UiMousePosition;
+                if (uiPos.X != 0 || uiPos.Y != 0)
+                    mouseVirtual = new Vector2(uiPos.X, uiPos.Y);
+            }
 
-                    if (touch.State == TouchLocationState.Pressed || touch.State == TouchLocationState.Moved)
+            if (touches.Count > 0)
+            {
+                // Multi-touch takes priority: release any mouse fallback immediately.
+                _activeMouseFallback = false;
+                _debugPtrVirtual = ScreenToVirtual(touches[0].Position);
+
+                if (_activeTouchId.HasValue)
+                {
+                    bool foundActive = false;
+                    for (int i = 0; i < touches.Count; i++)
                     {
-                        foundActive = true;
-                        Vector2 virtualPos = ScreenToVirtual(touch.Position);
-                        ApplyOffset(virtualPos - center);
-                    }
-                    break;
-                }
+                        TouchLocation touch = touches[i];
+                        if (touch.Id != _activeTouchId.Value)
+                            continue;
 
-                if (!foundActive)
+                        if (touch.State == TouchLocationState.Pressed || touch.State == TouchLocationState.Moved)
+                        {
+                            foundActive = true;
+                            Vector2 virtualPos = ScreenToVirtual(touch.Position);
+                            _debugPtrVirtual = virtualPos;
+                            ApplyOffset(virtualPos - center);
+                        }
+                        break;
+                    }
+
+                    if (!foundActive)
+                    {
+                        ReleaseTouch();
+                    }
+                }
+                else
                 {
-                    ReleaseTouch();
+                    for (int i = 0; i < touches.Count; i++)
+                    {
+                        TouchLocation touch = touches[i];
+                        if (touch.State != TouchLocationState.Pressed)
+                            continue;
+
+                        Vector2 virtualPos = ScreenToVirtual(touch.Position);
+                        if (IsPointInside(virtualPos))
+                        {
+                            _activeTouchId = touch.Id;
+                            _lastTouchStartedInside = true;
+                            _debugPtrVirtual = virtualPos;
+                            ApplyOffset(virtualPos - center);
+                            break;
+                        }
+                    }
                 }
             }
             else
             {
-                for (int i = 0; i < touches.Count; i++)
-                {
-                    TouchLocation touch = touches[i];
-                    if (touch.State != TouchLocationState.Pressed)
-                        continue;
+                // Release stale touch ID if TouchPanel emptied.
+                if (_activeTouchId.HasValue)
+                    ReleaseTouch();
 
-                    Vector2 virtualPos = ScreenToVirtual(touch.Position);
-                    if (IsPointInside(virtualPos))
+                _debugPtrVirtual = mouseVirtual;
+
+                // Single-finger fallback via Mouse.GetState() / UiMousePosition when TouchPanel reports 0 touches.
+                if (_activeMouseFallback)
+                {
+                    if (mouseLeftDown)
                     {
-                        _activeTouchId = touch.Id;
-                        _lastTouchStartedInside = true;
-                        ApplyOffset(virtualPos - center);
-                        break;
+                        ApplyOffset(mouseVirtual - center);
                     }
+                    else
+                    {
+                        ReleaseTouch();
+                    }
+                }
+                else if (mouseLeftDown && !_prevMouseLeftDown && IsPointInside(mouseVirtual))
+                {
+                    _activeMouseFallback = true;
+                    _lastTouchStartedInside = true;
+                    ApplyOffset(mouseVirtual - center);
                 }
             }
 
+            _prevMouseLeftDown = mouseLeftDown;
+
             // Keep IsMouseOver in sync so BaseScene treats active/hovered joystick as consuming pointer input.
-            Vector2 mouseVirtual = ScreenToVirtual(new Vector2(MuGame.Instance.Mouse.X, MuGame.Instance.Mouse.Y));
-            IsMouseOver = _activeTouchId.HasValue || _lastTouchStartedInside || IsPointInside(mouseVirtual);
+            IsMouseOver = IsActive || _lastTouchStartedInside || IsPointInside(mouseVirtual);
         }
 
         /// <summary>
@@ -174,7 +243,7 @@ namespace Client.Main.Controls.UI.Mobile
             if (!Visible || !IsSupportedPlatform)
                 return false;
 
-            if (_activeTouchId.HasValue || _lastTouchStartedInside)
+            if (IsActive || _lastTouchStartedInside)
                 return true;
 
             return IsPointInside(ScreenToVirtual(screenPoint));
@@ -183,6 +252,8 @@ namespace Client.Main.Controls.UI.Mobile
         public void Reset()
         {
             _activeTouchId = null;
+            _activeMouseFallback = false;
+            _prevMouseLeftDown = false;
             _lastTouchStartedInside = false;
             _knobOffset = Vector2.Zero;
             Direction = Vector2.Zero;
@@ -192,6 +263,7 @@ namespace Client.Main.Controls.UI.Mobile
         private void ReleaseTouch()
         {
             _activeTouchId = null;
+            _activeMouseFallback = false;
             Direction = Vector2.Zero;
         }
 
@@ -224,7 +296,7 @@ namespace Client.Main.Controls.UI.Mobile
                 return;
 
             // Smoothly ease knob back to center when released.
-            if (!_activeTouchId.HasValue && _knobOffset.LengthSquared() > 0.01f)
+            if (!IsActive && _knobOffset.LengthSquared() > 0.01f)
             {
                 float dt = MathF.Min(MathF.Max((float)gameTime.ElapsedGameTime.TotalSeconds, 0f), 0.1f);
                 float lerp = Math.Clamp(16f * dt, 0f, 1f);
@@ -234,6 +306,8 @@ namespace Client.Main.Controls.UI.Mobile
             }
 
             base.Update(gameTime);
+            if (IsActive || _lastTouchStartedInside)
+                IsMouseOver = true;
         }
 
         public override void Draw(GameTime gameTime)
@@ -250,7 +324,8 @@ namespace Client.Main.Controls.UI.Mobile
             SpriteBatch sb = GraphicsManager.Instance.Sprite;
             Vector2 center = CenterVirtual;
 
-            float baseAlpha = _activeTouchId.HasValue ? 0.90f : 0.62f;
+            bool active = IsActive;
+            float baseAlpha = active ? 0.90f : 0.62f;
             var baseRect = new Rectangle(
                 (int)MathF.Round(center.X - OuterRadius),
                 (int)MathF.Round(center.Y - OuterRadius),
@@ -265,7 +340,44 @@ namespace Client.Main.Controls.UI.Mobile
                 (int)MathF.Round(KnobRadius * 2f));
 
             sb.Draw(_cachedBaseTexture, baseRect, Color.White * baseAlpha);
-            sb.Draw(_cachedKnobTexture, knobRect, Color.White * (_activeTouchId.HasValue ? 0.95f : 0.78f));
+            sb.Draw(_cachedKnobTexture, knobRect, Color.White * (active ? 0.95f : 0.78f));
+
+            // Temporary 1-line debug overlay above joystick (remove after iOS verification).
+            DrawDebugLine(sb, center);
+        }
+
+        private void DrawDebugLine(SpriteBatch sb, Vector2 center)
+        {
+            SpriteFont font = GraphicsManager.Instance.Font;
+            if (font == null)
+                return;
+
+            string actStr = "-";
+            string spdStr = "-";
+            if (Scene is Client.Main.Scenes.GameScene gs && gs.Hero is PlayerObject hero)
+            {
+                actStr = ((PlayerAction)hero.CurrentAction).ToString();
+                if (hero.Model?.Actions is { Length: > 0 } actions)
+                {
+                    int idx = Math.Clamp((int)hero.CurrentAction, 0, actions.Length - 1);
+                    float playSpd = actions[idx]?.PlaySpeed ?? 0f;
+                    spdStr = playSpd.ToString("0.00");
+                }
+            }
+
+            string text = $"T={_debugTouchCount} ptr={(int)_debugPtrVirtual.X},{(int)_debugPtrVirtual.Y} joy={(int)center.X},{(int)center.Y},{(int)OuterRadius} act={actStr} spd={spdStr}";
+            const float scale = 0.45f;
+            Vector2 size = font.MeasureString(text) * scale;
+            Vector2 pos = new Vector2(MathF.Max(8f, center.X - OuterRadius), MathF.Max(4f, center.Y - OuterRadius - size.Y - 6f));
+
+            Texture2D pixel = GraphicsManager.Instance.Pixel;
+            if (pixel != null)
+            {
+                var bgRect = new Rectangle((int)pos.X - 4, (int)pos.Y - 2, (int)size.X + 8, (int)size.Y + 4);
+                sb.Draw(pixel, bgRect, Color.Black * 0.65f);
+            }
+
+            sb.DrawString(font, text, pos, Color.Yellow, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
         }
 
         private static void EnsureTextures(GraphicsDevice device)

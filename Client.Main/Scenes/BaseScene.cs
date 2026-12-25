@@ -1,4 +1,4 @@
-﻿using Client.Main.Controllers;
+using Client.Main.Controllers;
 using Client.Main.Controls;
 using Client.Main.Controls.UI;
 using Client.Main.Helpers;
@@ -149,7 +149,8 @@ namespace Client.Main.Scenes
                 int y = (int)touch.Position.Y;
                 bool isTouchDown = touch.State == TouchLocationState.Pressed || touch.State == TouchLocationState.Moved;
 
-                Mouse.SetPosition(x, y);
+                if (!OperatingSystem.IsIOS() && !OperatingSystem.IsAndroid())
+                    Mouse.SetPosition(x, y);
 
                 MuGame.Instance.Mouse = new MouseState(
                     x,

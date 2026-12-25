@@ -1134,11 +1134,41 @@ namespace Client.Main.Objects.Player
             await EnsureHelmHeadVisibleAsync();
         }
 
+        private float[] _baseActionPlaySpeeds;
+
         private void SetActionSpeed(PlayerAction action, float speed)
         {
             int idx = (int)action;
-            if (Model?.Actions is { Length: > 0 } actions && idx < actions.Length)
+            if (Model?.Actions is { Length: > 0 } actions && idx >= 0 && idx < actions.Length)
+            {
+                if (_baseActionPlaySpeeds == null || _baseActionPlaySpeeds.Length != actions.Length)
+                    _baseActionPlaySpeeds = new float[actions.Length];
+
+                _baseActionPlaySpeeds[idx] = speed;
                 actions[idx].PlaySpeed = speed;
+            }
+        }
+
+        private void SyncLocomotionPlaySpeed(PlayerAction action)
+        {
+            int idx = (int)action;
+            if (Model?.Actions is not { Length: > 0 } actions || idx < 0 || idx >= actions.Length)
+                return;
+
+            var target = actions[idx];
+            if (target == null)
+                return;
+
+            float baseSpeed = (_baseActionPlaySpeeds != null && idx < _baseActionPlaySpeeds.Length && _baseActionPlaySpeeds[idx] > 0f)
+                ? _baseActionPlaySpeeds[idx]
+                : (target.PlaySpeed > 0f ? target.PlaySpeed : 0.34f);
+
+            float effectiveSpeed = MoveSpeed * ActiveMoveSpeedMultiplier;
+            float speedRatio = Constants.MOVE_SPEED > 0.001f
+                ? Math.Clamp(effectiveSpeed / Constants.MOVE_SPEED, 0.35f, 2.0f)
+                : 1f;
+
+            target.PlaySpeed = Math.Clamp(baseSpeed * speedRatio, 0.16f, 0.90f);
         }
 
         private void SetActionSpeedRange(PlayerAction start, PlayerAction end, float speed)
@@ -2735,6 +2765,8 @@ namespace Client.Main.Objects.Player
 
                 if (!IsOneShotPlaying && CurrentAction != desired)
                     PlayAction((ushort)desired);
+                if (!IsOneShotPlaying)
+                    SyncLocomotionPlaySpeed(desired);
                 PlayFootstepSound(world, gameTime);
             }
             else if (!IsOneShotPlaying)

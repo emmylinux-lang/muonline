@@ -278,4 +278,15 @@ public class CursorControl : SpriteControl
 
         base.Update(gameTime);
     }
+
+    public override void Draw(GameTime gameTime)
+    {
+        if (IsMobile)
+        {
+            Visible = false;
+            return;
+        }
+
+        base.Draw(gameTime);
+    }
 }
