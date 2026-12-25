@@ -137,15 +137,15 @@ namespace Client.Main
                 _graphics.SupportedOrientations = DisplayOrientation.LandscapeLeft | DisplayOrientation.LandscapeRight;
                 _graphics.SynchronizeWithVerticalRetrace = true;
                 // Screen size will be configured in Initialize() using GraphicsAdapter
-                IsFixedTimeStep = false;
-                TargetElapsedTime = TimeSpan.FromMilliseconds(16.67);
+                IsFixedTimeStep = true;
+                TargetElapsedTime = TimeSpan.FromSeconds(1.0 / 30.0);
             }
             else if (OperatingSystem.IsIOS())
             {
                 _graphics.IsFullScreen = true;
                 _graphics.SynchronizeWithVerticalRetrace = true;
-                IsFixedTimeStep = false;
-                TargetElapsedTime = TimeSpan.FromMilliseconds(16.67);
+                IsFixedTimeStep = true;
+                TargetElapsedTime = TimeSpan.FromSeconds(1.0 / 30.0);
             }
             else if (Constants.UNLIMITED_FPS)
             {
@@ -343,7 +343,7 @@ namespace Client.Main
             private readonly string _category;
             public DiagnosticLogger(string category) => _category = category;
             public IDisposable BeginScope<TState>(TState state) where TState : notnull => null;
-            public bool IsEnabled(LogLevel logLevel) => DiagnosticLog != null && logLevel >= LogLevel.Information;
+            public bool IsEnabled(LogLevel logLevel) => DiagnosticLog != null && logLevel >= LogLevel.Error;
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter)
             {
                 if (!IsEnabled(logLevel)) return;
@@ -406,6 +406,15 @@ namespace Client.Main
                     if (!OperatingSystem.IsIOS())
                         Exit(); // Stop the game if settings are invalid
                     return;
+                }
+                if ((OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) && AppSettings.Environment != null)
+                {
+                    if (AppSettings.Environment.LorenciaLeaf != null)
+                        AppSettings.Environment.LorenciaLeaf.Enabled = false;
+                    if (AppSettings.Environment.NoriaLeaf != null)
+                        AppSettings.Environment.NoriaLeaf.Enabled = false;
+                    if (AppSettings.Environment.DeviasSnow != null)
+                        AppSettings.Environment.DeviasSnow.Enabled = false;
                 }
                 bootLogger.LogInformation("✅ Configuration loaded. OfflineMode={OfflineMode}", AppSettings.OfflineMode);
 
@@ -522,6 +531,11 @@ namespace Client.Main
 
         protected override void Update(GameTime gameTime)
         {
+            if ((OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) && !IsActive)
+            {
+                return;
+            }
+
             UPSCounter.Instance.CalcUPS(gameTime);
 
             // --- Process Main Thread Actions via TaskScheduler ---
@@ -639,6 +653,11 @@ namespace Client.Main
 
         protected override void Draw(GameTime gameTime)
         {
+            if ((OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) && !IsActive)
+            {
+                return;
+            }
+
             try
             {
                 if (_diagnosticDrawFrames < 3)

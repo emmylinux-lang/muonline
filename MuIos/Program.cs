@@ -82,7 +82,7 @@ namespace MuIos
         {
             // Must run before MonoGame / Client.Main is initialized: creates Documents/Data,
             // writes Documents/startup.log (so the app is visible in the Files app), copies
-            // default appsettings.json, redirects Console/Trace, and hooks global/ObjC exception handlers.
+            // default appsettings.json, and hooks global/ObjC exception handlers.
             IosStartupDiagnostics.Initialize();
 
             Client.Main.MuGame.DiagnosticLog = IosStartupDiagnostics.Log;

@@ -29,6 +29,7 @@ namespace MuIos
         private static bool _streamsRedirected;
         private static bool _objCHooksInstalled;
 
+        public static bool EnableStreamRedirection { get; set; } = false;
         public static string DocumentsPath => _documentsPath;
         public static string LogPath => _logPath;
 
@@ -69,7 +70,10 @@ namespace MuIos
                     $"Arch:         {RuntimeInformation.ProcessArchitecture}, Is64Bit={Environment.Is64BitProcess}");
 
                 LogInfoPlistDiagnostics();
-                RedirectSystemStreams();
+                if (EnableStreamRedirection)
+                    RedirectSystemStreams();
+                else
+                    Log("Console/Trace redirection to startup.log disabled by default (lifecycle + crash logging only).");
 
                 var dataPath = ResolveGameDataPath();
                 Directory.CreateDirectory(dataPath);
