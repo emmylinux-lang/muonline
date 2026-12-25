@@ -93,7 +93,12 @@ namespace Client.Main.Controls.UI.Mobile
         /// </summary>
         public bool IsPointInside(Vector2 virtualPoint)
         {
-            return Vector2.DistanceSquared(virtualPoint, CenterVirtual) <= HitRadius * HitRadius;
+            return IsPointInside(virtualPoint, CenterVirtual);
+        }
+
+        private static bool IsPointInside(Vector2 virtualPoint, Vector2 center)
+        {
+            return Vector2.DistanceSquared(virtualPoint, center) <= HitRadius * HitRadius;
         }
 
         /// <summary>
@@ -186,11 +191,11 @@ namespace Client.Main.Controls.UI.Mobile
                     for (int i = 0; i < touches.Count; i++)
                     {
                         TouchLocation touch = touches[i];
-                        if (touch.State != TouchLocationState.Pressed)
+                        if (touch.State != TouchLocationState.Pressed && touch.State != TouchLocationState.Moved)
                             continue;
 
                         Vector2 virtualPos = ScreenToVirtual(touch.Position);
-                        if (IsPointInside(virtualPos))
+                        if (IsPointInside(virtualPos, center))
                         {
                             _activeTouchId = touch.Id;
                             _lastTouchStartedInside = true;
@@ -221,7 +226,7 @@ namespace Client.Main.Controls.UI.Mobile
                         ReleaseTouch();
                     }
                 }
-                else if (mouseLeftDown && !_prevMouseLeftDown && IsPointInside(mouseVirtual))
+                else if (mouseLeftDown && !_prevMouseLeftDown && IsPointInside(mouseVirtual, center))
                 {
                     _activeMouseFallback = true;
                     _lastTouchStartedInside = true;
@@ -232,7 +237,7 @@ namespace Client.Main.Controls.UI.Mobile
             _prevMouseLeftDown = mouseLeftDown;
 
             // Keep IsMouseOver in sync so BaseScene treats active/hovered joystick as consuming pointer input.
-            IsMouseOver = IsActive || _lastTouchStartedInside || IsPointInside(mouseVirtual);
+            IsMouseOver = IsActive || _lastTouchStartedInside || IsPointInside(mouseVirtual, center);
         }
 
         /// <summary>
@@ -264,6 +269,7 @@ namespace Client.Main.Controls.UI.Mobile
         {
             _activeTouchId = null;
             _activeMouseFallback = false;
+            _knobOffset = Vector2.Zero;
             Direction = Vector2.Zero;
         }
 
@@ -365,7 +371,8 @@ namespace Client.Main.Controls.UI.Mobile
                 }
             }
 
-            string text = $"T={_debugTouchCount} ptr={(int)_debugPtrVirtual.X},{(int)_debugPtrVirtual.Y} joy={(int)center.X},{(int)center.Y},{(int)OuterRadius} act={actStr} spd={spdStr}";
+            string idStr = _activeTouchId.HasValue ? _activeTouchId.Value.ToString() : "-";
+            string text = $"T={_debugTouchCount} id={idStr} d={Direction.X:0.00},{Direction.Y:0.00} ptr={(int)_debugPtrVirtual.X},{(int)_debugPtrVirtual.Y} joy={(int)center.X},{(int)center.Y},{(int)OuterRadius} act={actStr} spd={spdStr}";
             const float scale = 0.45f;
             Vector2 size = font.MeasureString(text) * scale;
             Vector2 pos = new Vector2(MathF.Max(8f, center.X - OuterRadius), MathF.Max(4f, center.Y - OuterRadius - size.Y - 6f));
