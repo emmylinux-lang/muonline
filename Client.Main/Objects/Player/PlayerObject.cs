@@ -1165,10 +1165,10 @@ namespace Client.Main.Objects.Player
 
             float effectiveSpeed = MoveSpeed * ActiveMoveSpeedMultiplier;
             float speedRatio = Constants.MOVE_SPEED > 0.001f
-                ? Math.Clamp(effectiveSpeed / Constants.MOVE_SPEED, 0.35f, 2.0f)
+                ? Math.Clamp(effectiveSpeed / Constants.MOVE_SPEED, 0.85f, 2.0f)
                 : 1f;
 
-            target.PlaySpeed = Math.Clamp(baseSpeed * speedRatio, 0.16f, 0.90f);
+            target.PlaySpeed = Math.Clamp(baseSpeed * speedRatio, 0.33f, 0.90f);
         }
 
         private void SetActionSpeedRange(PlayerAction start, PlayerAction end, float speed)

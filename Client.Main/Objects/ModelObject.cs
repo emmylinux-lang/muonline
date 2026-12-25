@@ -195,6 +195,7 @@ namespace Client.Main.Objects
         public Matrix[] GetBoneTransforms() => BoneTransform;
         public int CurrentAction { get; set; }
         public int CurrentFrame { get; private set; }
+        public float CurrentAnimationFrame { get; private set; }
         public int ParentBoneLink { get; set; } = -1;
 
         private BMD _model;

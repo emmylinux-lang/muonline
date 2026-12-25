@@ -73,6 +73,7 @@ namespace Client.Main.Objects
                     InvalidateBuffers(BUFFER_FLAG_ANIMATION);
                 }
                 CurrentFrame = 0;
+                CurrentAnimationFrame = 0f;
                 return;
             }
 
@@ -119,6 +120,7 @@ namespace Client.Main.Objects
             int f1 = (f0 + 1) % totalFrames;
             float t = (float)(framePos - f0);
             CurrentFrame = f0;
+            CurrentAnimationFrame = (float)framePos;
 
             GenerateBoneMatrix(currentActionIndex, f0, f1, t);
 

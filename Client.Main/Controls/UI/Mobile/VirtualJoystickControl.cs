@@ -359,20 +359,30 @@ namespace Client.Main.Controls.UI.Mobile
                 return;
 
             string actStr = "-";
-            string spdStr = "-";
+            float playSpd = 0f;
+            float animFrame = 0f;
+            int numKeys = 0;
+            float moveSpd = 0f;
+            int lockFlag = 0;
             if (Scene is Client.Main.Scenes.GameScene gs && gs.Hero is PlayerObject hero)
             {
                 actStr = ((PlayerAction)hero.CurrentAction).ToString();
+                animFrame = hero.CurrentAnimationFrame;
+                moveSpd = hero.MoveSpeed * hero.ActiveMoveSpeedMultiplier;
                 if (hero.Model?.Actions is { Length: > 0 } actions)
                 {
                     int idx = Math.Clamp((int)hero.CurrentAction, 0, actions.Length - 1);
-                    float playSpd = actions[idx]?.PlaySpeed ?? 0f;
-                    spdStr = playSpd.ToString("0.00");
+                    var action = actions[idx];
+                    if (action != null)
+                    {
+                        playSpd = action.PlaySpeed;
+                        numKeys = action.NumAnimationKeys;
+                        lockFlag = action.LockPositions ? 1 : 0;
+                    }
                 }
             }
 
-            string idStr = _activeTouchId.HasValue ? _activeTouchId.Value.ToString() : "-";
-            string text = $"T={_debugTouchCount} id={idStr} d={Direction.X:0.00},{Direction.Y:0.00} ptr={(int)_debugPtrVirtual.X},{(int)_debugPtrVirtual.Y} joy={(int)center.X},{(int)center.Y},{(int)OuterRadius} act={actStr} spd={spdStr}";
+            string text = $"act={actStr} spd={playSpd:F2} f={animFrame:F1}/{numKeys} mv={moveSpd:F0} lock={lockFlag}";
             const float scale = 0.45f;
             Vector2 size = font.MeasureString(text) * scale;
             Vector2 pos = new Vector2(MathF.Max(8f, center.X - OuterRadius), MathF.Max(4f, center.Y - OuterRadius - size.Y - 6f));
