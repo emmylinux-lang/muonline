@@ -42,7 +42,7 @@ namespace Client.Main.Objects
             if (action == null) return; // Skip animation if action is null
 
             int totalFrames = Math.Max(action.LockPositions ? action.NumAnimationKeys - 1 : action.NumAnimationKeys, 1);
-            float delta = (float)gameTime.ElapsedGameTime.TotalSeconds;
+            float delta = MathF.Min(MathF.Max((float)gameTime.ElapsedGameTime.TotalSeconds, 0f), 0.1f);
 
             // Detect death action for walkers to clamp on second-to-last key
             bool isDeathAction = false;
@@ -127,21 +127,24 @@ namespace Client.Main.Objects
                 _blendElapsed += delta;
                 float blendFactor = MathHelper.Clamp(_blendElapsed / _blendDuration, 0f, 1f);
 
-                if (_blendFromAction >= 0 && _blendFromBones != null)
+                if (_blendFromAction >= 0 && _blendFromAction < Model.Actions.Length && _blendFromBones != null)
                 {
                     var prevAction = Model.Actions[_blendFromAction];
-                    _blendFromTime += delta * (prevAction.PlaySpeed == 0 ? 1.0f : prevAction.PlaySpeed) * AnimationSpeed;
-                    int prevTotal = Math.Max(prevAction.NumAnimationKeys, 1);
-                    double pf = _blendFromTime % prevTotal;
-                    int pf0 = (int)pf;
-                    int pf1 = (pf0 + 1) % prevTotal;
-                    float pt = (float)(pf - pf0);
-                    ComputeBoneMatrixTo(_blendFromAction, pf0, pf1, pt, _blendFromBones);
-
-                    // blending
-                    for (int i = 0; i < BoneTransform.Length; i++)
+                    if (prevAction != null)
                     {
-                        Matrix.Lerp(ref _blendFromBones[i], ref BoneTransform[i], blendFactor, out BoneTransform[i]);
+                        _blendFromTime += delta * (prevAction.PlaySpeed == 0 ? 1.0f : prevAction.PlaySpeed) * AnimationSpeed;
+                        int prevTotal = Math.Max(prevAction.LockPositions ? prevAction.NumAnimationKeys - 1 : prevAction.NumAnimationKeys, 1);
+                        double pf = _blendFromTime % prevTotal;
+                        int pf0 = (int)pf;
+                        int pf1 = (pf0 + 1) % prevTotal;
+                        float pt = (float)(pf - pf0);
+                        ComputeBoneMatrixTo(_blendFromAction, pf0, pf1, pt, _blendFromBones);
+
+                        // blending
+                        for (int i = 0; i < BoneTransform.Length; i++)
+                        {
+                            Matrix.Lerp(ref _blendFromBones[i], ref BoneTransform[i], blendFactor, out BoneTransform[i]);
+                        }
                     }
                 }
 

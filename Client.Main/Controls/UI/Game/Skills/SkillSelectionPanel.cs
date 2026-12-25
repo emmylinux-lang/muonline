@@ -97,7 +97,7 @@ namespace Client.Main.Controls.UI.Game.Skills
 
             _detailStatsLabel = new LabelControl
             {
-                Text = "Hover a skill to see details.",
+                Text = (OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) ? "Tap a skill to select." : "Hover a skill to see details.",
                 TextColor = Color.Silver,
                 X = DETAIL_PADDING,
                 Y = DETAIL_PADDING + 46,
@@ -252,7 +252,7 @@ namespace Client.Main.Controls.UI.Game.Skills
             {
                 _detailNameLabel.Text = "Skill Info";
                 _detailTypeLabel.Text = string.Empty;
-                _detailStatsLabel.Text = "Hover a skill to see details.";
+                _detailStatsLabel.Text = (OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) ? "Tap a skill to select." : "Hover a skill to see details.";
                 _detailStatsLabel.TextColor = Color.Silver;
                 return;
             }

@@ -24,6 +24,7 @@ namespace Client.Main.Objects
         private Vector2 _location;
         protected Queue<Vector2> _currentPath;   // FIFO – cheaper removal than List.RemoveAt(0)
         private uint _moveRequestVersion;
+        private bool _isPathPending;
 
         // Camera control
         private float _currentCameraDistance = Constants.DEFAULT_CAMERA_DISTANCE;
@@ -96,7 +97,7 @@ namespace Client.Main.Objects
 
         public Vector3 MoveTargetPosition { get; set; }
         public float MoveSpeed { get; set; } = Constants.MOVE_SPEED;
-        public bool IsMoving => Vector3.Distance(MoveTargetPosition, TargetPosition) > 0f;
+        public bool IsMoving => Vector3.DistanceSquared(MoveTargetPosition, TargetPosition) > 0.01f;
         public new ushort NetworkId { get; set; }
 
         public ushort idanim = 0;
@@ -140,6 +141,8 @@ namespace Client.Main.Objects
 
         public void Reset()
         {
+            _isPathPending = false;
+            _moveRequestVersion++;
             _currentPath = null;
             MoveTargetPosition = Vector3.Zero;
             _movementIntent = false;
@@ -157,11 +160,16 @@ namespace Client.Main.Objects
         /// </summary>
         public void StopMovement()
         {
+            _isPathPending = false;
+            _moveRequestVersion++;
             _currentPath?.Clear();
             _currentPath = null;
+            _movementIntent = false;
 
-            // Freeze the object at its current rendered position
-            MoveTargetPosition = Position;
+            // Freeze the object at its current rendered XY position on raw terrain Z
+            // so IsMoving compares like-for-like heights with TargetPosition.
+            float terrainZ = World?.Terrain?.RequestTerrainHeight(Position.X, Position.Y) ?? Position.Z;
+            MoveTargetPosition = new Vector3(Position.X, Position.Y, terrainZ);
 
             // Update the logical tile position without invoking OnLocationChanged
             _location = new Vector2(
@@ -290,11 +298,13 @@ namespace Client.Main.Objects
 
             if (!usePathfinding)
             {
+                _isPathPending = false;
                 var path = Pathfinding.BuildDirectPath(startPos, targetLocation);
                 ApplyPathOnMainThread(path, sendToServer, currentWorld, startPos, requestVersion);
                 return;
             }
 
+            _isPathPending = true;
             _ = Task.Run(() =>
             {
                 List<Vector2> path = usePathfinding
@@ -318,13 +328,18 @@ namespace Client.Main.Objects
         protected void ApplyPathOnMainThread(List<Vector2> path, bool sendToServer, WorldControl expectedWorld, Vector2? pathStart = null, uint requestVersion = 0)
         {
             if (MuGame.Instance.ActiveScene?.World != expectedWorld || Status == GameControlStatus.Disposed)
+            {
+                _isPathPending = false;
                 return;
+            }
 
             if (sendToServer && IsMainWalker && requestVersion != 0 && requestVersion != _moveRequestVersion)
             {
                 // Ignore stale async path results from older click requests.
                 return;
             }
+
+            _isPathPending = false;
 
             if (path == null || path.Count == 0)
             {
@@ -433,11 +448,11 @@ namespace Client.Main.Objects
             UpdateMoveTargetPosition(gameTime);
 
             float worldExtraHeight = walkableWorld.ExtraHeight;
-            float deltaTime = (float)gameTime.ElapsedGameTime.TotalSeconds;
+            float deltaTime = MathF.Min(MathF.Max((float)gameTime.ElapsedGameTime.TotalSeconds, 0f), 0.1f);
             _currentCameraDistance = MathHelper.Lerp(
                 _currentCameraDistance,
                 _targetCameraDistance,
-                _zoomSpeed * deltaTime);
+                MathHelper.Clamp(_zoomSpeed * deltaTime, 0f, 1f));
             _currentCameraDistance = MathHelper.Clamp(
                 _currentCameraDistance,
                 _minCameraDistance,
@@ -445,17 +460,13 @@ namespace Client.Main.Objects
 
             if (_targetAngle != Angle)
             {
-                float localDeltaTime = deltaTime;
-                Vector3 angleDifference = _targetAngle - Angle;
-                angleDifference.Z = MathHelper.WrapAngle(angleDifference.Z);
+                float deltaZ = MathHelper.WrapAngle(_targetAngle.Z - Angle.Z);
+                float maxStep = RotationSpeed * deltaTime;
+                float nextZ = MathF.Abs(deltaZ) <= maxStep
+                    ? _targetAngle.Z
+                    : MathHelper.WrapAngle(Angle.Z + MathHelper.Clamp(deltaZ, -maxStep, maxStep));
 
-                float maxStep = RotationSpeed * localDeltaTime;
-                float stepZ = MathHelper.Clamp(angleDifference.Z, -maxStep, maxStep);
-
-                Angle = new Vector3(Angle.X, Angle.Y, Angle.Z + stepZ);
-
-                if (Math.Abs(angleDifference.Z) <= maxStep)
-                    Angle = new Vector3(Angle.X, Angle.Y, _targetAngle.Z);
+                Angle = new Vector3(_targetAngle.X, _targetAngle.Y, nextZ);
             }
 
             float heightScaleFactor = 0.5f;
@@ -463,7 +474,7 @@ namespace Client.Main.Objects
             float desiredHeightOffset = heightScaleFactor * terrainHeightAtMoveTarget;
             float targetHeight = terrainHeightAtMoveTarget + desiredHeightOffset;
 
-            float interpolationFactor = 15f * deltaTime;
+            float interpolationFactor = MathHelper.Clamp(15f * deltaTime, 0f, 1f);
             float newZ = MathHelper.Lerp(Position.Z, targetHeight, interpolationFactor);
 
             Position = new Vector3(MoveTargetPosition.X, MoveTargetPosition.Y, newZ);
@@ -472,37 +483,42 @@ namespace Client.Main.Objects
 
         private void UpdateMoveTargetPosition(GameTime time)
         {
+            Vector3 targetPosition = TargetPosition;
             if (MoveTargetPosition == Vector3.Zero)
             {
-                MoveTargetPosition = TargetPosition;
-                UpdateCameraPosition(MoveTargetPosition);
-                return;
-            }
-            if (!IsMoving)
-            {
-                MoveTargetPosition = TargetPosition;
+                MoveTargetPosition = targetPosition;
                 UpdateCameraPosition(MoveTargetPosition);
                 return;
             }
 
-            Vector3 direction = TargetPosition - MoveTargetPosition;
-            if (direction.LengthSquared() > 0.0001f)
+            Vector3 toTarget = targetPosition - MoveTargetPosition;
+            float distanceSq = toTarget.LengthSquared();
+            if (distanceSq <= 0.01f)
             {
-                UpdateFacingFromVector(new Vector2(direction.X, direction.Y));
-                direction.Normalize();
+                MoveTargetPosition = targetPosition;
+                if (!_isPathPending && (_currentPath == null || _currentPath.Count == 0))
+                    _movementIntent = false;
+                UpdateCameraPosition(MoveTargetPosition);
+                return;
             }
 
-            float deltaTime = (float)time.ElapsedGameTime.TotalSeconds;
-            Vector3 moveVector = direction * MoveSpeed * deltaTime;
+            float distance = MathF.Sqrt(distanceSq);
+            Vector3 direction = toTarget / distance;
+            UpdateFacingFromVector(new Vector2(direction.X, direction.Y));
 
-            if (moveVector.Length() >= (TargetPosition - MoveTargetPosition).Length())
+            float deltaTime = MathF.Min(MathF.Max((float)time.ElapsedGameTime.TotalSeconds, 0f), 0.1f);
+            float moveDistance = MoveSpeed * deltaTime;
+
+            if (moveDistance >= distance)
             {
-                UpdateCameraPosition(TargetPosition);
-                if (_currentPath == null || _currentPath.Count == 0)
+                UpdateCameraPosition(targetPosition);
+                if (!_isPathPending && (_currentPath == null || _currentPath.Count == 0))
                     _movementIntent = false;
             }
             else
-                UpdateCameraPosition(MoveTargetPosition + moveVector);
+            {
+                UpdateCameraPosition(MoveTargetPosition + direction * moveDistance);
+            }
         }
 
         private void UpdateCameraPosition(Vector3 position)

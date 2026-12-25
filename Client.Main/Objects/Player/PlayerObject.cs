@@ -1,4 +1,4 @@
-﻿using Client.Main.Content;
+using Client.Main.Content;
 using Client.Main.Controls;
 using Client.Main.Data;
 using Client.Main.Models;
@@ -289,6 +289,7 @@ namespace Client.Main.Objects.Player
 
         private bool ShouldLookAtCursor(BaseScene scene)
         {
+            if (OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) return false;
             if (scene == null) return false;
             if (!IsMouseOverWorld(scene)) return false;
 
@@ -1803,7 +1804,7 @@ namespace Client.Main.Objects.Player
             return IsFenrirExcellentVehicle(_currentVehicleIndex) ? FenrirSpeedExcellent : FenrirSpeedNormal;
         }
 
-        private bool UpdateMovementSpeedAndRunState(WalkableWorldControl world, TWFlags flags, bool isAboutToMove)
+        private bool UpdateMovementSpeedAndRunState(WalkableWorldControl world, TWFlags flags, bool isAboutToMove, float deltaSeconds)
         {
             bool isInSafeZone = flags.HasFlag(TWFlags.SafeZone);
             bool hasFenrir = _isRiding && IsFenrirVehicle(_currentVehicleIndex);
@@ -1828,7 +1829,8 @@ namespace Client.Main.Objects.Player
             }
             else if (_runFrames < RunActivationFrames && canRun)
             {
-                _runFrames += FPSCounter.Instance.FPS_ANIMATION_FACTOR;
+                const float ReferenceFps = 25f;
+                _runFrames += MathF.Min(MathF.Max(deltaSeconds, 0f), 0.1f) * ReferenceFps;
                 if (_runFrames > RunActivationFrames)
                     _runFrames = RunActivationFrames;
             }
@@ -2708,7 +2710,7 @@ namespace Client.Main.Objects.Player
                 mode = MovementMode.Swim;
             }
 
-            bool isRunning = UpdateMovementSpeedAndRunState(world, flags, isAboutToMove);
+            bool isRunning = UpdateMovementSpeedAndRunState(world, flags, isAboutToMove, (float)gameTime.ElapsedGameTime.TotalSeconds);
 
             if (isAboutToMove)
             {
@@ -2788,7 +2790,7 @@ namespace Client.Main.Objects.Player
                 mode = MovementMode.Swim;
             }
 
-            bool isRunning = UpdateMovementSpeedAndRunState(world, flags, isAboutToMove);
+            bool isRunning = UpdateMovementSpeedAndRunState(world, flags, isAboutToMove, (float)gameTime.ElapsedGameTime.TotalSeconds);
 
             if (isAboutToMove)
             {
