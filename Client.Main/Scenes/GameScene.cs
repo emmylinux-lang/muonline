@@ -28,7 +28,9 @@ using Client.Main.Controls.UI.Game.Buffs;
 using Client.Main.Controls.UI.Game.Hud;
 using MUnique.OpenMU.Network.Packets;
 using Client.Main.Controllers;
+using Client.Main.Graphics;
 using Client.Main.Helpers;
+using Client.Main.Controls.UI.Mobile;
 
 namespace Client.Main.Scenes
 {
@@ -37,6 +39,7 @@ namespace Client.Main.Scenes
         // ──────────────────────────── Fields ────────────────────────────
         private readonly HeroObject _hero;
         private readonly MainControl _main;
+        private VirtualJoystickControl _virtualJoystick;
         private GameSceneMapController _mapController;
         private MapListControl _mapListControl;
         private ChatLogWindow _chatLog;
@@ -178,6 +181,13 @@ namespace Client.Main.Scenes
             _chatInput.BringToFront();
             DebugPanel.BringToFront();
             Cursor.BringToFront();
+
+            if (VirtualJoystickControl.IsSupportedPlatform)
+            {
+                _virtualJoystick = new VirtualJoystickControl();
+                Controls.Add(_virtualJoystick);
+                _virtualJoystick.BringToFront();
+            }
 
             // Pause/ESC menu
             _pauseMenu = new PauseMenuControl();
@@ -512,9 +522,13 @@ namespace Client.Main.Scenes
         {
             if (_mapController?.IsChangingWorld == true)
             {
+                _virtualJoystick?.Reset();
+                Hero?.EndJoystickMovement();
                 _mapController.UpdateLoading(gameTime);
                 return;
             }
+
+            _virtualJoystick?.ProcessTouchInput();
 
             var currentKeyboardState = MuGame.Instance.Keyboard;
             var previousKeyboardState = MuGame.Instance.PrevKeyboard;
@@ -532,10 +546,14 @@ namespace Client.Main.Scenes
 
             if (World == null || World.Status != GameControlStatus.Ready)
             {
+                _virtualJoystick?.Reset();
+                Hero?.EndJoystickMovement();
                 _playerMenuController?.ResetOnWorldUnavailable();
                 _skillController?.ClearPending();
                 return;
             }
+
+            UpdateJoystickMovement(gameTime);
 
             var uiMouse = MuGame.Instance.UiMouseState;
             var prevUiMouse = MuGame.Instance.PrevUiMouseState;
@@ -588,6 +606,54 @@ namespace Client.Main.Scenes
                 _pingTimer = 0;
                 _ = UpdatePingAsync();
             }
+        }
+
+        internal bool ShouldBlockWorldTouchForJoystick(Vector2 screenPoint)
+        {
+            return _virtualJoystick != null && _virtualJoystick.ShouldConsumeScreenPoint(screenPoint);
+        }
+
+        private void UpdateJoystickMovement(GameTime gameTime)
+        {
+            if (_virtualJoystick == null || !_virtualJoystick.Visible)
+                return;
+
+            if (_virtualJoystick.IsConsumingInput)
+                SetMouseInputConsumed();
+
+            Vector2 stick = _virtualJoystick.Direction;
+            float magnitude = stick.Length();
+            if (!_virtualJoystick.IsActive || magnitude <= 0.0001f || Hero == null || !Hero.IsAlive() || World == null)
+            {
+                Hero?.EndJoystickMovement();
+                return;
+            }
+
+            // Project actual camera forward/right onto the ground XY plane (Z-up in MU Online).
+            Vector3 camForward3 = Camera.Instance.Target - Camera.Instance.Position;
+            Vector2 camForward = new Vector2(camForward3.X, camForward3.Y);
+            if (camForward.LengthSquared() <= 1e-6f)
+                camForward = new Vector2(0f, -1f);
+            else
+                camForward.Normalize();
+
+            Vector3 camRight3 = Vector3.Cross(new Vector3(camForward.X, camForward.Y, 0f), Vector3.UnitZ);
+            Vector2 camRight = new Vector2(camRight3.X, camRight3.Y);
+            if (camRight.LengthSquared() <= 1e-6f)
+                camRight = new Vector2(1f, 0f);
+            else
+                camRight.Normalize();
+
+            // Joystick virtual space has +X right and -Y up.
+            Vector2 inputDir = stick / magnitude;
+            Vector2 worldDir = camForward * (-inputDir.Y) + camRight * inputDir.X;
+            if (worldDir.LengthSquared() <= 1e-6f)
+            {
+                Hero.EndJoystickMovement();
+                return;
+            }
+
+            Hero.MoveWithDirection(worldDir, Math.Clamp(magnitude, 0f, 1f), gameTime, World);
         }
 
         // ─────────────────────────── Draw Loop ───────────────────────────

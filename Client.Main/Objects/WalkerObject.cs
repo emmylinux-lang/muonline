@@ -165,6 +165,7 @@ namespace Client.Main.Objects
             _currentPath?.Clear();
             _currentPath = null;
             _movementIntent = false;
+            _isJoystickControlled = false;
 
             // Freeze the object at its current rendered XY position on raw terrain Z
             // so IsMoving compares like-for-like heights with TargetPosition.
@@ -178,6 +179,125 @@ namespace Client.Main.Objects
 
             // Align target angle with current rotation to prevent snapping
             _targetAngle = Angle;
+        }
+
+        /// <summary>
+        /// Moves the walker continuously along a world-space XY direction with separate X/Y wall sliding.
+        /// Cancels any active tap-to-move pathfinding to prevent rubber-banding.
+        /// </summary>
+        public void MoveWithDirection(Vector2 worldDirection, float magnitude, GameTime gameTime, WorldControl world)
+        {
+            if (world == null || !this.IsAlive())
+                return;
+
+            if (IsMainWalker && MuGame.Network?.GetCharacterState()?.IsTeleporting == true)
+                return;
+
+            float dirLenSq = worldDirection.LengthSquared();
+            if (dirLenSq <= 0.0001f || magnitude <= 0f)
+            {
+                EndJoystickMovement();
+                return;
+            }
+
+            Vector2 dir = worldDirection / MathF.Sqrt(dirLenSq);
+
+            // Cancel any pending/queued tap-to-move pathfinding so joystick never fights old clicks.
+            _isPathPending = false;
+            _moveRequestVersion++;
+            if (_currentPath != null && _currentPath.Count > 0)
+                _currentPath.Clear();
+            _currentPath = null;
+
+            _isJoystickControlled = true;
+            _movementIntent = true;
+
+            if (this is PlayerObject player)
+                player.OnPlayerMoved();
+
+            // Smooth facing rotation via _targetAngle interpolation in UpdatePosition.
+            UpdateFacingFromVector(dir);
+
+            if (MoveTargetPosition == Vector3.Zero)
+                MoveTargetPosition = TargetPosition;
+
+            float deltaTime = MathF.Min(MathF.Max((float)gameTime.ElapsedGameTime.TotalSeconds, 0f), 0.1f);
+            float step = MoveSpeed * Math.Clamp(magnitude, 0f, 1f) * deltaTime;
+
+            float curX = MoveTargetPosition.X;
+            float curY = MoveTargetPosition.Y;
+            float dx = dir.X * step;
+            float dy = dir.Y * step;
+
+            float nextX = curX;
+            float nextY = curY;
+
+            // Separate X and Y walkability checks for smooth wall sliding.
+            if (IsWorldPointWalkable(world, curX + dx, curY + dy))
+            {
+                nextX = curX + dx;
+                nextY = curY + dy;
+            }
+            else if (MathF.Abs(dx) > 0.0001f && IsWorldPointWalkable(world, curX + dx, curY))
+            {
+                nextX = curX + dx;
+            }
+            else if (MathF.Abs(dy) > 0.0001f && IsWorldPointWalkable(world, curX, curY + dy))
+            {
+                nextY = curY + dy;
+            }
+
+            float terrainZ = world.Terrain.RequestTerrainHeight(nextX, nextY);
+            UpdateCameraPosition(new Vector3(nextX, nextY, terrainZ));
+
+            int maxTile = Constants.TERRAIN_SIZE - 1;
+            int prevTileX = Math.Clamp((int)_location.X, 0, maxTile);
+            int prevTileY = Math.Clamp((int)_location.Y, 0, maxTile);
+            int newTileX = Math.Clamp((int)(nextX / Constants.TERRAIN_SCALE), 0, maxTile);
+            int newTileY = Math.Clamp((int)(nextY / Constants.TERRAIN_SCALE), 0, maxTile);
+
+            if (newTileX != prevTileX || newTileY != prevTileY)
+            {
+                var prevPos = new Vector2(prevTileX, prevTileY);
+                var newPos = new Vector2(newTileX, newTileY);
+                _location = newPos;
+
+                if (IsMainWalker && Math.Abs(newTileX - prevTileX) <= 1 && Math.Abs(newTileY - prevTileY) <= 1)
+                {
+                    var stepPath = new List<Vector2>(1) { newPos };
+                    _ = Task.Run(() => SendWalkPathToServerAsync(stepPath, prevPos));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Stops continuous joystick movement cleanly so the walker transitions back to idle animation.
+        /// </summary>
+        public void EndJoystickMovement()
+        {
+            if (!_isJoystickControlled)
+                return;
+
+            _isJoystickControlled = false;
+            _movementIntent = false;
+
+            float terrainZ = World?.Terrain?.RequestTerrainHeight(Position.X, Position.Y) ?? Position.Z;
+            MoveTargetPosition = new Vector3(Position.X, Position.Y, terrainZ);
+            _location = new Vector2(
+                Math.Clamp((int)(Position.X / Constants.TERRAIN_SCALE), 0, Constants.TERRAIN_SIZE - 1),
+                Math.Clamp((int)(Position.Y / Constants.TERRAIN_SCALE), 0, Constants.TERRAIN_SIZE - 1));
+            _targetAngle = Angle;
+        }
+
+        private static bool IsWorldPointWalkable(WorldControl world, float worldX, float worldY)
+        {
+            float maxWorld = Constants.TERRAIN_SIZE * Constants.TERRAIN_SCALE - 1f;
+            if (worldX < 0f || worldY < 0f || worldX > maxWorld || worldY > maxWorld)
+                return false;
+
+            int tileX = Math.Clamp((int)(worldX / Constants.TERRAIN_SCALE), 0, Constants.TERRAIN_SIZE - 1);
+            int tileY = Math.Clamp((int)(worldY / Constants.TERRAIN_SCALE), 0, Constants.TERRAIN_SIZE - 1);
+            return world.IsWalkable(new Vector2(tileX, tileY));
         }
 
         public void OnDirectionChanged()
@@ -483,6 +603,9 @@ namespace Client.Main.Objects
 
         private void UpdateMoveTargetPosition(GameTime time)
         {
+            if (_isJoystickControlled)
+                return;
+
             Vector3 targetPosition = TargetPosition;
             if (MoveTargetPosition == Vector3.Zero)
             {
@@ -646,6 +769,7 @@ namespace Client.Main.Objects
         }
 
         protected bool _movementIntent;
+        protected bool _isJoystickControlled;
         public bool MovementIntent => _movementIntent;
 
         // protected override void Dispose(bool disposing)
