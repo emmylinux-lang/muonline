@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -26,6 +27,7 @@ namespace MuIos
         private static string _logPath;
         private static bool _initialized;
         private static bool _streamsRedirected;
+        private static bool _objCHooksInstalled;
 
         public static string DocumentsPath => _documentsPath;
         public static string LogPath => _logPath;
@@ -52,6 +54,7 @@ namespace MuIos
 
                 AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
                 TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+                InstallObjCExceptionHooks();
 
                 WriteLogLines(
                     "===== MuIos startup =====",
@@ -62,8 +65,10 @@ namespace MuIos
                     $"CurrentDir:   {SafeCurrentDirectory()}",
                     $"MainBundle:   {SafeMainBundlePath()}",
                     $"OS:           {Environment.OSVersion}",
-                    $"Runtime:      {Environment.Version}");
+                    $"Runtime:      {Environment.Version}",
+                    $"Arch:         {RuntimeInformation.ProcessArchitecture}, Is64Bit={Environment.Is64BitProcess}");
 
+                LogInfoPlistDiagnostics();
                 RedirectSystemStreams();
 
                 var dataPath = ResolveGameDataPath();
@@ -80,6 +85,94 @@ namespace MuIos
             catch (Exception ex)
             {
                 LogException("IosStartupDiagnostics.Initialize", ex);
+            }
+        }
+
+        public static bool HasSceneManifest()
+        {
+            try
+            {
+                return Foundation.NSBundle.MainBundle.ObjectForInfoDictionary("UIApplicationSceneManifest") != null;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static void InstallObjCExceptionHooks()
+        {
+            if (_objCHooksInstalled)
+                return;
+            _objCHooksInstalled = true;
+
+            try
+            {
+                ObjCRuntime.Runtime.MarshalManagedException += OnMarshalManagedException;
+                ObjCRuntime.Runtime.MarshalObjectiveCException += OnMarshalObjectiveCException;
+                Log("Hooked ObjCRuntime.Runtime.MarshalManagedException and MarshalObjectiveCException.");
+            }
+            catch (Exception ex)
+            {
+                LogException("InstallObjCExceptionHooks", ex);
+            }
+        }
+
+        private static void OnMarshalManagedException(object sender, ObjCRuntime.MarshalManagedExceptionEventArgs args)
+        {
+            try
+            {
+                var ex = args?.Exception;
+                var mode = args != null ? args.ExceptionMode.ToString() : "unknown";
+                WriteLogLines(
+                    $"[{DateTime.Now:HH:mm:ss.fff}] MARSHAL_MANAGED_EXCEPTION (mode={mode}): {ex?.GetType().FullName ?? "null"}: {ex?.Message ?? "(null)"}",
+                    ex?.ToString() ?? "(no managed stack trace)");
+            }
+            catch (Exception)
+            {
+                // Never throw from exception-marshaling diagnostics.
+            }
+        }
+
+        private static void OnMarshalObjectiveCException(object sender, ObjCRuntime.MarshalObjectiveCExceptionEventArgs args)
+        {
+            try
+            {
+                var nsEx = args?.Exception;
+                var mode = args != null ? args.ExceptionMode.ToString() : "unknown";
+                var symbols = nsEx?.CallStackSymbols;
+                var stack = symbols != null && symbols.Length > 0
+                    ? string.Join(Environment.NewLine, symbols)
+                    : "(no call stack symbols)";
+                WriteLogLines(
+                    $"[{DateTime.Now:HH:mm:ss.fff}] MARSHAL_OBJC_EXCEPTION (mode={mode}): name={nsEx?.Name ?? "(null)"}, reason={nsEx?.Reason ?? "(null)"}",
+                    $"Description: {nsEx?.Description ?? "(null)"}",
+                    $"UserInfo: {nsEx?.UserInfo?.Description ?? "(null)"}",
+                    stack);
+            }
+            catch (Exception)
+            {
+                // Never throw from exception-marshaling diagnostics.
+            }
+        }
+
+        private static void LogInfoPlistDiagnostics()
+        {
+            try
+            {
+                var bundle = Foundation.NSBundle.MainBundle;
+                var hasScene = bundle.ObjectForInfoDictionary("UIApplicationSceneManifest") != null;
+                var launchStoryboard = bundle.ObjectForInfoDictionary("UILaunchStoryboardName")?.ToString() ?? "(missing)";
+                var minOs = bundle.ObjectForInfoDictionary("MinimumOSVersion")?.ToString() ?? "(missing)";
+                var requiresFullScreen = bundle.ObjectForInfoDictionary("UIRequiresFullScreen")?.ToString() ?? "(missing)";
+                var orientations = bundle.ObjectForInfoDictionary("UISupportedInterfaceOrientations")?.Description?.Replace("\n", " ") ?? "(missing)";
+                WriteLogLines(
+                    $"Info.plist:   SceneManifest={hasScene}, LaunchStoryboard='{launchStoryboard}', MinimumOS='{minOs}', RequiresFullScreen={requiresFullScreen}",
+                    $"Orientations: {orientations}");
+            }
+            catch (Exception ex)
+            {
+                LogException("LogInfoPlistDiagnostics", ex);
             }
         }
 

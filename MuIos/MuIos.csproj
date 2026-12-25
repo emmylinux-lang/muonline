@@ -23,6 +23,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <TrimmerRootAssembly Include="MuIos" />
     <TrimmerRootAssembly Include="Client.Main" />
     <TrimmerRootAssembly Include="Client.Data" />
   </ItemGroup>

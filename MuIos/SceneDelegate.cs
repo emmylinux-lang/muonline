@@ -5,23 +5,34 @@ using UIKit;
 namespace MuIos
 {
     [Register("SceneDelegate")]
+    [Preserve(AllMembers = true)]
     public class SceneDelegate : UIWindowSceneDelegate
     {
         public override UIWindow Window { get; set; }
 
+        static SceneDelegate()
+        {
+            IosStartupDiagnostics.Log("SceneDelegate static ctor entered.");
+        }
+
+        public SceneDelegate()
+        {
+            IosStartupDiagnostics.Log("SceneDelegate instance ctor entered.");
+        }
+
         public override void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
         {
-            IosStartupDiagnostics.Log($"SceneDelegate.WillConnect entered (sceneType={scene?.GetType().Name}).");
+            IosStartupDiagnostics.Log($"SceneDelegate.WillConnect entered (sceneType={scene?.GetType().Name}, role={session?.Role}).");
             try
             {
                 if (scene is UIWindowScene windowScene)
                 {
                     IosStartupDiagnostics.Log($"WindowScene bounds={windowScene.CoordinateSpace.Bounds}, interfaceOrientation={windowScene.InterfaceOrientation}.");
 
-                    // Ensure MonoGame has started even if FinishedLaunching did not run or ran without a scene window.
+                    // Start MonoGame now that a UIWindowScene is available (iOS 15+ / 27.2 UIScene lifecycle).
                     Program.RunGame();
 
-                    // Try to bind MonoGame's created UIWindow to this UIWindowScene (required under iOS UIScene lifecycle).
+                    // Bind MonoGame's created UIWindow to this UIWindowScene.
                     UIWindow gameWindow = null;
                     var game = Program.CurrentGame;
                     if (game != null)
@@ -44,6 +55,25 @@ namespace MuIos
                         }
                     }
 
+                    if (gameWindow == null)
+                    {
+#pragma warning disable CA1422, CS0618
+                        var legacyWindows = UIApplication.SharedApplication.Windows;
+#pragma warning restore CA1422, CS0618
+                        if (legacyWindows != null)
+                        {
+                            foreach (var candidate in legacyWindows)
+                            {
+                                if (candidate != null)
+                                {
+                                    gameWindow = candidate;
+                                    IosStartupDiagnostics.Log($"Found MonoGame UIWindow via UIApplication.SharedApplication.Windows fallback.");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
                     if (gameWindow != null)
                     {
                         if (gameWindow.WindowScene != windowScene)
@@ -51,7 +81,14 @@ namespace MuIos
                         gameWindow.Frame = windowScene.CoordinateSpace.Bounds;
                         Window = gameWindow;
                         gameWindow.MakeKeyAndVisible();
-                        IosStartupDiagnostics.Log($"Attached MonoGame UIWindow to UIWindowScene. Frame={gameWindow.Frame}, RootVC={gameWindow.RootViewController?.GetType().Name ?? "null"}");
+                        var gd = game?.GraphicsDevice;
+                        IosStartupDiagnostics.Log(
+                            $"Attached MonoGame UIWindow to UIWindowScene. Frame={gameWindow.Frame}, " +
+                            $"RootVC={gameWindow.RootViewController?.GetType().Name ?? "null"}, " +
+                            $"GraphicsDevice={(gd != null ? "ok" : "NULL")}, " +
+                            $"Viewport={gd?.Viewport.Width}x{gd?.Viewport.Height}, " +
+                            $"Profile={gd?.GraphicsProfile}, " +
+                            $"CurrentScene={game?.ActiveScene?.GetType().Name ?? "null"}");
                     }
                     else
                     {
@@ -65,9 +102,29 @@ namespace MuIos
             }
         }
 
+        public override void DidDisconnect(UIScene scene)
+        {
+            IosStartupDiagnostics.Log("SceneDelegate.DidDisconnect.");
+        }
+
         public override void DidBecomeActive(UIScene scene)
         {
-            IosStartupDiagnostics.Log("SceneDelegate.DidBecomeActive.");
+            IosStartupDiagnostics.Log($"SceneDelegate.DidBecomeActive (hasWindow={Window != null}, currentGame={Program.CurrentGame != null}).");
+            if (Program.CurrentGame == null)
+            {
+                IosStartupDiagnostics.Log("SceneDelegate.DidBecomeActive: CurrentGame is null, attempting Program.RunGame().");
+                Program.RunGame();
+            }
+        }
+
+        public override void WillResignActive(UIScene scene)
+        {
+            IosStartupDiagnostics.Log("SceneDelegate.WillResignActive.");
+        }
+
+        public override void WillEnterForeground(UIScene scene)
+        {
+            IosStartupDiagnostics.Log("SceneDelegate.WillEnterForeground.");
         }
 
         public override void DidEnterBackground(UIScene scene)
@@ -76,3 +133,4 @@ namespace MuIos
         }
     }
 }
+

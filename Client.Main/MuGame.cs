@@ -1,4 +1,4 @@
-﻿using Client.Main.Configuration;
+using Client.Main.Configuration;
 using Client.Main.Content;
 using Client.Main.Controllers;
 using Client.Main.Controls;
@@ -622,7 +622,13 @@ namespace Client.Main
                         _logger?.LogError(t.Exception, "Error changing initial scene");
                     }
                 });
-                DiagnosticLog?.Invoke($"MuGame.LoadContent() exit. EntryScene={Constants.ENTRY_SCENE?.Name ?? "null"}");
+                var lcGd = GraphicsDevice;
+                DiagnosticLog?.Invoke(
+                    $"MuGame.LoadContent() exit. EntryScene={Constants.ENTRY_SCENE?.Name ?? "null"}, " +
+                    $"CurrentScene={ActiveScene?.GetType().Name ?? "null"}, " +
+                    $"GraphicsDevice={(lcGd != null ? "ok" : "NULL")}, " +
+                    $"Viewport={lcGd?.Viewport.Width}x{lcGd?.Viewport.Height}, " +
+                    $"Profile={lcGd?.GraphicsProfile}");
             }
             catch (Exception ex)
             {
@@ -638,7 +644,12 @@ namespace Client.Main
                 if (_diagnosticDrawFrames < 3)
                 {
                     _diagnosticDrawFrames++;
-                    DiagnosticLog?.Invoke($"MuGame.Draw frame #{_diagnosticDrawFrames}: ActiveScene={ActiveScene?.GetType().Name ?? "null"}, Viewport={GraphicsDevice?.Viewport.Width}x{GraphicsDevice?.Viewport.Height}");
+                    var drawGd = GraphicsDevice;
+                    DiagnosticLog?.Invoke(
+                        $"MuGame.Draw frame #{_diagnosticDrawFrames}: CurrentScene={ActiveScene?.GetType().Name ?? "null"}, " +
+                        $"GraphicsDevice={(drawGd != null ? "ok" : "NULL")}, " +
+                        $"Viewport={drawGd?.Viewport.Width}x{drawGd?.Viewport.Height}, " +
+                        $"Profile={drawGd?.GraphicsProfile}");
                 }
                 // Initialize frame-based optimizations
                 DynamicBufferPool.BeginFrame(FrameIndex);
